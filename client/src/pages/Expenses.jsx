@@ -1,31 +1,56 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { addExpense, deleteExpense, updateExpense } from '../store.js';
 import {
   EXPENSE_CATEGORIES,
+  filterByPeriod,
   formatDate,
   formatMoney,
+  matchesSearch,
+  periodRange,
   sumBy,
   todayISO,
   validateAmount,
   validateCategory,
   validateDate,
   validateNote,
+  validatePaymentMethod,
 } from '../utils.js';
-import { ConfirmDialog, EmptyState, Field, Icon, Modal, PageHead } from '../components/ui.jsx';
+import {
+  ConfirmDialog,
+  EmptyState,
+  Field,
+  FormActions,
+  Icon,
+  MethodBadge,
+  Modal,
+  PageHead,
+  PaymentMethodField,
+  PeriodSelector,
+  SearchBox,
+  useSaving,
+} from '../components/ui.jsx';
 
-const blankForm = () => ({ date: todayISO(), amount: '', category: 'Vegetables', note: '' });
+const blankForm = () => ({
+  date: todayISO(), amount: '', category: 'Vegetables', paymentMethod: 'Cash', note: '',
+});
 
 export default function Expenses({ state, showToast }) {
   const { currency } = state.settings;
   const [form, setForm] = useState(null);
   const [errors, setErrors] = useState({});
-  const [saving, setSaving] = useState(false);
   const [toDelete, setToDelete] = useState(null);
-  const savingRef = useRef(false);
+  const [period, setPeriod] = useState({ period: 'month', from: todayISO(), to: todayISO() });
+  const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('all');
+  const { saving, run } = useSaving(showToast);
 
-  const expenses = [...state.expenses].sort(
-    (a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt),
-  );
+  const range = periodRange(period.period, period);
+  const expenses = filterByPeriod(state.expenses, range)
+    .filter((e) => categoryFilter === 'all' || e.category === categoryFilter)
+    .filter((e) =>
+      matchesSearch(search, [e.category, e.note, e.paymentMethod, formatDate(e.date), e.amount]),
+    )
+    .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
   const total = sumBy(expenses, (e) => e.amount);
 
   function openAdd() {
@@ -40,56 +65,34 @@ export default function Expenses({ state, showToast }) {
       date: expense.date,
       amount: String(expense.amount),
       category: expense.category,
+      paymentMethod: expense.paymentMethod || 'Cash',
       note: expense.note || '',
     });
   }
 
   function handleSubmit(e) {
     e.preventDefault();
-    if (savingRef.current) return; // duplicate-submit protection
     const nextErrors = {
       date: validateDate(form.date),
       amount: validateAmount(form.amount),
       category: validateCategory(form.category),
+      paymentMethod: validatePaymentMethod(form.paymentMethod),
       note: validateNote(form.note),
     };
     setErrors(nextErrors);
     if (Object.values(nextErrors).some(Boolean)) return;
-
-    savingRef.current = true;
-    setSaving(true);
-    try {
-      if (form.id) {
-        updateExpense(form.id, form);
-        showToast('Expense updated.');
-      } else {
-        addExpense(form);
-        showToast('Expense added.');
-      }
-      setForm(null);
-    } catch (err) {
-      showToast(err.message, 'error');
-    } finally {
-      savingRef.current = false;
-      setSaving(false);
+    if (form.id) {
+      run(() => updateExpense(form.id, form), 'Expense updated.', () => setForm(null));
+    } else {
+      run(() => addExpense(form), 'Expense added.', () => setForm(null));
     }
-  }
-
-  function handleDelete() {
-    try {
-      deleteExpense(toDelete.id);
-      showToast('Expense deleted.');
-    } catch (err) {
-      showToast(err.message, 'error');
-    }
-    setToDelete(null);
   }
 
   return (
     <>
       <PageHead
         title="Expenses"
-        subtitle={`Total recorded: ${formatMoney(total, currency)}`}
+        subtitle={`Total (${range.label}): ${formatMoney(total, currency)}`}
         action={
           <button type="button" className="btn btn-primary" onClick={openAdd}>
             <Icon name="plus" size={16} /> Add Expense
@@ -97,9 +100,28 @@ export default function Expenses({ state, showToast }) {
         }
       />
 
+      <PeriodSelector value={period} onChange={setPeriod} label="Expenses period" />
+      <div className="toolbar">
+        <SearchBox value={search} onChange={setSearch} placeholder="Search expenses…" />
+        <label className="inline-select">
+          <span className="sr-only">Category</span>
+          <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
+            <option value="all">All categories</option>
+            {EXPENSE_CATEGORIES.map((category) => (
+              <option key={category} value={category}>
+                {category}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
       <section className="card">
         {expenses.length === 0 ? (
-          <EmptyState title="No expenses yet" hint="Tap “Add Expense” to record a cost." />
+          <EmptyState
+            title="No expenses match"
+            hint="Try a different period, category or search — or add a new expense."
+          />
         ) : (
           <ul className="entry-list">
             {expenses.map((expense) => (
@@ -108,6 +130,7 @@ export default function Expenses({ state, showToast }) {
                   <p className="list-main">
                     {expense.category}
                     <span className="list-date"> · {formatDate(expense.date)}</span>
+                    <MethodBadge method={expense.paymentMethod} />
                   </p>
                   {expense.note ? <p className="list-sub">{expense.note}</p> : null}
                 </div>
@@ -158,6 +181,12 @@ export default function Expenses({ state, showToast }) {
                 onChange={(e) => setForm({ ...form, amount: e.target.value })}
               />
             </Field>
+            <PaymentMethodField
+              label="Paid by"
+              value={form.paymentMethod}
+              error={errors.paymentMethod}
+              onChange={(paymentMethod) => setForm({ ...form, paymentMethod })}
+            />
             <Field label="Note (optional)" error={errors.note}>
               <input
                 type="text"
@@ -167,14 +196,11 @@ export default function Expenses({ state, showToast }) {
                 onChange={(e) => setForm({ ...form, note: e.target.value })}
               />
             </Field>
-            <div className="form-actions">
-              <button type="button" className="btn btn-ghost" onClick={() => setForm(null)} disabled={saving}>
-                Cancel
-              </button>
-              <button type="submit" className="btn btn-primary" disabled={saving}>
-                {saving ? 'Saving…' : form.id ? 'Save Changes' : 'Add Expense'}
-              </button>
-            </div>
+            <FormActions
+              saving={saving}
+              onCancel={() => setForm(null)}
+              submitLabel={form.id ? 'Save Changes' : 'Add Expense'}
+            />
           </form>
         </Modal>
       )}
@@ -183,7 +209,9 @@ export default function Expenses({ state, showToast }) {
         <ConfirmDialog
           title="Delete expense?"
           message={`Delete the ${toDelete.category} expense of ${formatMoney(toDelete.amount, currency)} on ${formatDate(toDelete.date)}? This cannot be undone.`}
-          onConfirm={handleDelete}
+          onConfirm={() => {
+            run(() => deleteExpense(toDelete.id), 'Expense deleted.', () => setToDelete(null));
+          }}
           onCancel={() => setToDelete(null)}
         />
       )}

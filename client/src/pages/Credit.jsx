@@ -1,55 +1,63 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import {
   addCreditEntry,
   addCustomer,
   customerBalance,
   deleteCreditEntry,
   deleteCustomer,
+  totalOutstandingCredit,
   updateCustomer,
 } from '../store.js';
 import {
   formatDate,
   formatMoney,
+  matchesSearch,
   sumBy,
   todayISO,
   validateAmount,
   validateDate,
   validateName,
   validateNote,
+  validatePaymentMethod,
   validatePhone,
 } from '../utils.js';
-import { ConfirmDialog, EmptyState, Field, Icon, Modal, PageHead } from '../components/ui.jsx';
+import {
+  ConfirmDialog,
+  EmptyState,
+  Field,
+  FormActions,
+  Icon,
+  MethodBadge,
+  Modal,
+  PageHead,
+  PaymentMethodField,
+  SearchBox,
+  useSaving,
+} from '../components/ui.jsx';
 
 export default function Credit({ state, showToast }) {
   const { currency } = state.settings;
   const [customerForm, setCustomerForm] = useState(null); // {id?, name, phone}
-  const [entryForm, setEntryForm] = useState(null); // {customer, type, date, amount, note}
+  const [entryForm, setEntryForm] = useState(null); // {customer, type, date, amount, paymentMethod, note}
   const [errors, setErrors] = useState({});
-  const [saving, setSaving] = useState(false);
   const [expandedId, setExpandedId] = useState(null);
   const [confirm, setConfirm] = useState(null); // {title, message, action}
-  const savingRef = useRef(false);
+  const [search, setSearch] = useState('');
+  const { saving, run } = useSaving(showToast);
 
   const customers = state.customers
     .map((c) => ({ ...c, balance: customerBalance(c.id, state) }))
+    .filter((c) => matchesSearch(search, [c.name, c.phone]))
     .sort((a, b) => b.balance - a.balance || a.name.localeCompare(b.name));
-  const totalOutstanding = sumBy(customers, (c) => c.balance);
-
-  function runSaving(action, successMessage, close) {
-    if (savingRef.current) return;
-    savingRef.current = true;
-    setSaving(true);
-    try {
-      action();
-      showToast(successMessage);
-      close();
-    } catch (err) {
-      showToast(err.message, 'error');
-    } finally {
-      savingRef.current = false;
-      setSaving(false);
-    }
-  }
+  const totalOutstanding = totalOutstandingCredit(state);
+  const totalGiven = sumBy(
+    state.creditEntries.filter((e) => e.type === 'credit'),
+    (e) => e.amount,
+  );
+  const totalCollected = sumBy(
+    state.creditEntries.filter((e) => e.type === 'payment'),
+    (e) => e.amount,
+  );
 
   function submitCustomer(e) {
     e.preventDefault();
@@ -60,17 +68,11 @@ export default function Credit({ state, showToast }) {
     setErrors(nextErrors);
     if (Object.values(nextErrors).some(Boolean)) return;
     if (customerForm.id) {
-      runSaving(
-        () => updateCustomer(customerForm.id, customerForm),
-        'Customer updated.',
-        () => setCustomerForm(null),
+      run(() => updateCustomer(customerForm.id, customerForm), 'Customer updated.', () =>
+        setCustomerForm(null),
       );
     } else {
-      runSaving(
-        () => addCustomer(customerForm),
-        'Customer added.',
-        () => setCustomerForm(null),
-      );
+      run(() => addCustomer(customerForm), 'Customer added.', () => setCustomerForm(null));
     }
   }
 
@@ -87,17 +89,20 @@ export default function Credit({ state, showToast }) {
     const nextErrors = {
       date: validateDate(entryForm.date),
       amount: amountError,
+      paymentMethod:
+        entryForm.type === 'payment' ? validatePaymentMethod(entryForm.paymentMethod) : null,
       note: validateNote(entryForm.note),
     };
     setErrors(nextErrors);
     if (Object.values(nextErrors).some(Boolean)) return;
-    runSaving(
+    run(
       () =>
         addCreditEntry({
           customerId: entryForm.customer.id,
           type: entryForm.type,
           date: entryForm.date,
           amount: entryForm.amount,
+          paymentMethod: entryForm.paymentMethod,
           note: entryForm.note,
         }),
       entryForm.type === 'credit' ? 'Credit given.' : 'Payment received.',
@@ -115,7 +120,7 @@ export default function Credit({ state, showToast }) {
     <>
       <PageHead
         title="Credit"
-        subtitle={`Total outstanding: ${formatMoney(totalOutstanding, currency)}`}
+        subtitle={`Outstanding: ${formatMoney(totalOutstanding, currency)} · Given: ${formatMoney(totalGiven, currency)} · Collected: ${formatMoney(totalCollected, currency)}`}
         action={
           <button
             type="button"
@@ -130,9 +135,14 @@ export default function Credit({ state, showToast }) {
         }
       />
 
+      <SearchBox value={search} onChange={setSearch} placeholder="Search customers (name or phone)…" />
+
       {customers.length === 0 ? (
         <section className="card">
-          <EmptyState title="No credit customers yet" hint="Tap “Add Customer” to add your first one." />
+          <EmptyState
+            title={search ? 'No customers match' : 'No credit customers yet'}
+            hint={search ? 'Try a different search.' : 'Tap “Add Customer” to add your first one.'}
+          />
         </section>
       ) : (
         <div className="customer-grid">
@@ -147,7 +157,7 @@ export default function Credit({ state, showToast }) {
                     {customer.phone ? <p className="list-sub">{customer.phone}</p> : null}
                   </div>
                   <div className="customer-balance">
-                    <span className="balance-label">Balance</span>
+                    <span className="balance-label">Balance owed</span>
                     <span className={customer.balance > 0 ? 'amount amount-credit' : 'amount amount-in'}>
                       {formatMoney(customer.balance, currency)}
                     </span>
@@ -160,7 +170,10 @@ export default function Credit({ state, showToast }) {
                     className="btn btn-small btn-amber"
                     onClick={() => {
                       setErrors({});
-                      setEntryForm({ customer, type: 'credit', date: todayISO(), amount: '', note: '' });
+                      setEntryForm({
+                        customer, type: 'credit', date: todayISO(),
+                        amount: '', paymentMethod: 'Cash', note: '',
+                      });
                     }}
                   >
                     Give Credit
@@ -172,7 +185,10 @@ export default function Credit({ state, showToast }) {
                     title={customer.balance === 0 ? 'No outstanding balance' : undefined}
                     onClick={() => {
                       setErrors({});
-                      setEntryForm({ customer, type: 'payment', date: todayISO(), amount: '', note: '' });
+                      setEntryForm({
+                        customer, type: 'payment', date: todayISO(),
+                        amount: '', paymentMethod: 'Cash', note: '',
+                      });
                     }}
                   >
                     Receive Payment
@@ -215,8 +231,8 @@ export default function Credit({ state, showToast }) {
                   </button>
                 </div>
 
-                {expanded && (
-                  history.length === 0 ? (
+                {expanded &&
+                  (history.length === 0 ? (
                     <EmptyState title="No entries yet" hint="Credit and payments will appear here." />
                   ) : (
                     <ul className="entry-list history-list">
@@ -226,6 +242,9 @@ export default function Credit({ state, showToast }) {
                             <p className="list-main">
                               {entry.type === 'credit' ? 'Credit given' : 'Payment received'}
                               <span className="list-date"> · {formatDate(entry.date)}</span>
+                              {entry.type === 'payment' && (
+                                <MethodBadge method={entry.paymentMethod} />
+                              )}
                             </p>
                             {entry.note ? <p className="list-sub">{entry.note}</p> : null}
                           </div>
@@ -258,8 +277,7 @@ export default function Credit({ state, showToast }) {
                         </li>
                       ))}
                     </ul>
-                  )
-                )}
+                  ))}
               </section>
             );
           })}
@@ -287,27 +305,29 @@ export default function Credit({ state, showToast }) {
                 onChange={(e) => setCustomerForm({ ...customerForm, phone: e.target.value })}
               />
             </Field>
-            <div className="form-actions">
-              <button type="button" className="btn btn-ghost" onClick={() => setCustomerForm(null)} disabled={saving}>
-                Cancel
-              </button>
-              <button type="submit" className="btn btn-primary" disabled={saving}>
-                {saving ? 'Saving…' : customerForm.id ? 'Save Changes' : 'Add Customer'}
-              </button>
-            </div>
+            <FormActions
+              saving={saving}
+              onCancel={() => setCustomerForm(null)}
+              submitLabel={customerForm.id ? 'Save Changes' : 'Add Customer'}
+            />
           </form>
         </Modal>
       )}
 
       {entryForm && (
         <Modal
-          title={entryForm.type === 'credit' ? `Give Credit — ${entryForm.customer.name}` : `Receive Payment — ${entryForm.customer.name}`}
+          title={
+            entryForm.type === 'credit'
+              ? `Give Credit — ${entryForm.customer.name}`
+              : `Receive Payment — ${entryForm.customer.name}`
+          }
           onClose={() => setEntryForm(null)}
         >
           <form onSubmit={submitEntry} noValidate>
             {entryForm.type === 'payment' && (
               <p className="form-note">
-                Outstanding balance: <strong>{formatMoney(customerBalance(entryForm.customer.id, state), currency)}</strong>
+                Outstanding balance:{' '}
+                <strong>{formatMoney(customerBalance(entryForm.customer.id, state), currency)}</strong>
               </p>
             )}
             <Field label="Date" error={errors.date}>
@@ -327,23 +347,28 @@ export default function Credit({ state, showToast }) {
                 onChange={(e) => setEntryForm({ ...entryForm, amount: e.target.value })}
               />
             </Field>
+            {entryForm.type === 'payment' && (
+              <PaymentMethodField
+                label="Received by"
+                value={entryForm.paymentMethod}
+                error={errors.paymentMethod}
+                onChange={(paymentMethod) => setEntryForm({ ...entryForm, paymentMethod })}
+              />
+            )}
             <Field label="Note (optional)" error={errors.note}>
               <input
                 type="text"
                 maxLength={200}
-                placeholder={entryForm.type === 'credit' ? 'e.g. Lunch' : 'e.g. Cash'}
+                placeholder={entryForm.type === 'credit' ? 'e.g. Lunch' : 'e.g. Part payment'}
                 value={entryForm.note}
                 onChange={(e) => setEntryForm({ ...entryForm, note: e.target.value })}
               />
             </Field>
-            <div className="form-actions">
-              <button type="button" className="btn btn-ghost" onClick={() => setEntryForm(null)} disabled={saving}>
-                Cancel
-              </button>
-              <button type="submit" className="btn btn-primary" disabled={saving}>
-                {saving ? 'Saving…' : entryForm.type === 'credit' ? 'Give Credit' : 'Receive Payment'}
-              </button>
-            </div>
+            <FormActions
+              saving={saving}
+              onCancel={() => setEntryForm(null)}
+              submitLabel={entryForm.type === 'credit' ? 'Give Credit' : 'Receive Payment'}
+            />
           </form>
         </Modal>
       )}

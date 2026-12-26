@@ -1,14 +1,30 @@
 import { useMemo, useState } from 'react';
-import { cashInHand } from '../store.js';
-import { formatDate, formatMoney, round2 } from '../utils.js';
-import { EmptyState, PageHead } from '../components/ui.jsx';
+import { cashInHand, ledgerRows } from '../store.js';
+import {
+  formatDate,
+  formatMoney,
+  inPeriod,
+  matchesSearch,
+  periodRange,
+  sumBy,
+  todayISO,
+} from '../utils.js';
+import {
+  EmptyState,
+  MethodBadge,
+  PageHead,
+  PeriodSelector,
+  SearchBox,
+} from '../components/ui.jsx';
 
 const FILTERS = [
   { id: 'all', label: 'All' },
   { id: 'sale', label: 'Sales' },
-  { id: 'payment', label: 'Payments' },
+  { id: 'payment', label: 'Credit Payments' },
   { id: 'expense', label: 'Expenses' },
   { id: 'credit', label: 'Credit Given' },
+  { id: 'purchase', label: 'Purchases' },
+  { id: 'supplierPayment', label: 'Supplier Payments' },
 ];
 
 const TYPE_LABELS = {
@@ -16,72 +32,49 @@ const TYPE_LABELS = {
   payment: 'Payment received',
   expense: 'Expense',
   credit: 'Credit given',
+  purchase: 'Purchase',
+  supplierPayment: 'Supplier payment',
 };
 
 export default function Ledger({ state }) {
   const { currency } = state.settings;
   const [filter, setFilter] = useState('all');
+  const [period, setPeriod] = useState({ period: 'all', from: todayISO(), to: todayISO() });
+  const [search, setSearch] = useState('');
 
-  // Build one chronological list. Credit given is shown for reference but
-  // does not change cash (no money moved yet); sales and payments add cash,
-  // expenses remove it. Running balance is computed oldest -> newest, then
-  // the list is displayed newest first.
-  const rows = useMemo(() => {
-    const customerName = (id) =>
-      state.customers.find((c) => c.id === id)?.name || 'Former customer';
+  const range = periodRange(period.period, period);
 
-    const entries = [
-      ...state.sales.map((s) => ({
-        id: `sale-${s.id}`,
-        type: 'sale',
-        date: s.date,
-        createdAt: s.createdAt,
-        title: 'Daily sales',
-        note: s.note,
-        amount: s.amount,
-        cashEffect: s.amount,
-      })),
-      ...state.creditEntries.map((e) => ({
-        id: `credit-${e.id}`,
-        type: e.type === 'credit' ? 'credit' : 'payment',
-        date: e.date,
-        createdAt: e.createdAt,
-        title:
-          e.type === 'credit'
-            ? `Credit — ${customerName(e.customerId)}`
-            : `Payment — ${customerName(e.customerId)}`,
-        note: e.note,
-        amount: e.amount,
-        cashEffect: e.type === 'payment' ? e.amount : 0,
-      })),
-      ...state.expenses.map((e) => ({
-        id: `expense-${e.id}`,
-        type: 'expense',
-        date: e.date,
-        createdAt: e.createdAt,
-        title: e.category,
-        note: e.note,
-        amount: e.amount,
-        cashEffect: -e.amount,
-      })),
-    ].sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt));
+  // Running balance is computed over ALL transactions oldest -> newest
+  // (in store.ledgerRows), so the balance shown on each row is the true
+  // cash position after that transaction, whatever filters are applied.
+  // The list is displayed newest first.
+  const rows = useMemo(() => ledgerRows(state).reverse(), [state]);
 
-    let running = 0;
-    const withBalance = entries.map((entry) => {
-      running = round2(running + entry.cashEffect);
-      return { ...entry, balanceAfter: running };
-    });
-    return withBalance.reverse();
-  }, [state]);
+  const visible = rows
+    .filter((r) => filter === 'all' || r.type === filter)
+    .filter((r) => inPeriod(r.date, range))
+    .filter((r) =>
+      matchesSearch(search, [r.title, r.note, r.paymentMethod, TYPE_LABELS[r.type], formatDate(r.date)]),
+    );
 
-  const visible = filter === 'all' ? rows : rows.filter((r) => r.type === filter);
+  const periodIn = sumBy(
+    rows.filter((r) => inPeriod(r.date, range) && r.cashEffect > 0),
+    (r) => r.cashEffect,
+  );
+  const periodOut = sumBy(
+    rows.filter((r) => inPeriod(r.date, range) && r.cashEffect < 0),
+    (r) => -r.cashEffect,
+  );
 
   return (
     <>
       <PageHead
         title="Ledger"
-        subtitle={`Cash in hand: ${formatMoney(cashInHand(state), currency)}`}
+        subtitle={`Cash in hand: ${formatMoney(cashInHand(state), currency)} · ${range.label}: in ${formatMoney(periodIn, currency)}, out ${formatMoney(periodOut, currency)}`}
       />
+
+      <PeriodSelector value={period} onChange={setPeriod} label="Ledger period" />
+      <SearchBox value={search} onChange={setSearch} placeholder="Search ledger…" />
 
       <div className="filter-row" role="group" aria-label="Filter transactions">
         {FILTERS.map((f) => (
@@ -89,6 +82,7 @@ export default function Ledger({ state }) {
             key={f.id}
             type="button"
             className={filter === f.id ? 'chip chip-active' : 'chip'}
+            aria-pressed={filter === f.id}
             onClick={() => setFilter(f.id)}
           >
             {f.label}
@@ -98,7 +92,10 @@ export default function Ledger({ state }) {
 
       <section className="card">
         {visible.length === 0 ? (
-          <EmptyState title="No transactions" hint="Sales, payments, credit and expenses will appear here." />
+          <EmptyState
+            title="No transactions match"
+            hint="Sales, credit, payments, expenses, purchases and supplier payments appear here."
+          />
         ) : (
           <ul className="entry-list">
             {visible.map((row) => (
@@ -107,23 +104,31 @@ export default function Ledger({ state }) {
                   <p className="list-main">
                     {row.title}
                     <span className={`type-badge type-${row.type}`}>{TYPE_LABELS[row.type]}</span>
+                    <MethodBadge method={row.paymentMethod} />
                   </p>
                   <p className="list-sub">
                     {formatDate(row.date)}
                     {row.note ? ` · ${row.note}` : ''}
+                    {row.type === 'purchase' && row.cashEffect === 0
+                      ? ' · nothing paid yet'
+                      : row.type === 'purchase' && -row.cashEffect < row.amount
+                        ? ` · paid ${formatMoney(-row.cashEffect, currency)} of ${formatMoney(row.amount, currency)}`
+                        : ''}
                   </p>
                 </div>
                 <div className="ledger-amounts">
                   <span
                     className={
-                      row.type === 'expense'
+                      row.type === 'expense' || row.type === 'supplierPayment'
                         ? 'amount amount-out'
-                        : row.type === 'credit'
+                        : row.type === 'credit' || row.type === 'purchase'
                           ? 'amount amount-credit'
                           : 'amount amount-in'
                     }
                   >
-                    {row.type === 'expense' ? '− ' : '+ '}
+                    {row.type === 'expense' || row.type === 'supplierPayment' || row.type === 'purchase'
+                      ? '− '
+                      : '+ '}
                     {formatMoney(row.amount, currency)}
                   </span>
                   <span className="ledger-balance">

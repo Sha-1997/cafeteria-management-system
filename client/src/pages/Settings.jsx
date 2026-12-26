@@ -1,51 +1,40 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { clearAllData, loadSampleData, updateSettings } from '../store.js';
 import { CURRENCIES, validateCafeteriaName } from '../utils.js';
-import { ConfirmDialog, Field, PageHead } from '../components/ui.jsx';
+import { ConfirmDialog, Field, PageHead, useSaving } from '../components/ui.jsx';
 
 export default function Settings({ state, showToast }) {
   const [name, setName] = useState(state.settings.cafeteriaName);
   const [currency, setCurrency] = useState(state.settings.currency);
   const [nameError, setNameError] = useState(null);
-  const [saving, setSaving] = useState(false);
   const [confirm, setConfirm] = useState(null); // 'clear' | 'sample'
-  const savingRef = useRef(false);
+  const { saving, run } = useSaving(showToast);
 
   const recordCount =
-    state.sales.length + state.customers.length + state.creditEntries.length + state.expenses.length;
+    state.sales.length +
+    state.customers.length +
+    state.creditEntries.length +
+    state.expenses.length +
+    state.suppliers.length +
+    state.purchases.length +
+    state.supplierPayments.length +
+    state.inventoryItems.length +
+    state.stockAdjustments.length;
 
   function handleSave(e) {
     e.preventDefault();
-    if (savingRef.current) return;
     const error = validateCafeteriaName(name);
     setNameError(error);
     if (error) return;
-    savingRef.current = true;
-    setSaving(true);
-    try {
-      updateSettings({ cafeteriaName: name, currency });
-      showToast('Settings saved.');
-    } catch (err) {
-      showToast(err.message, 'error');
-    } finally {
-      savingRef.current = false;
-      setSaving(false);
-    }
+    run(() => updateSettings({ cafeteriaName: name, currency }), 'Settings saved.');
   }
 
   function handleConfirm() {
-    try {
-      if (confirm === 'clear') {
-        clearAllData();
-        showToast('All data cleared.');
-      } else if (confirm === 'sample') {
-        loadSampleData();
-        showToast('Sample data loaded.');
-      }
-    } catch (err) {
-      showToast(err.message, 'error');
+    if (confirm === 'clear') {
+      run(() => clearAllData(), 'All data cleared.', () => setConfirm(null));
+    } else if (confirm === 'sample') {
+      run(() => loadSampleData(), 'Sample data loaded.', () => setConfirm(null));
     }
-    setConfirm(null);
   }
 
   return (
@@ -85,9 +74,12 @@ export default function Settings({ state, showToast }) {
         <p className="settings-text">
           {recordCount === 0
             ? 'There is no data saved yet.'
-            : `${recordCount} record${recordCount === 1 ? '' : 's'} saved on this device.`}{' '}
+            : `${recordCount} record${recordCount === 1 ? '' : 's'} saved on this device ` +
+              `(${state.sales.length} sales, ${state.expenses.length} expenses, ` +
+              `${state.customers.length} credit customers, ${state.suppliers.length} suppliers, ` +
+              `${state.purchases.length} purchases, ${state.inventoryItems.length} stock items).`}{' '}
           Data is stored in this browser only for now; it will move to the server when the
-          backend is ready.
+          backend is ready. Reports can be exported as CSV from the Reports page.
         </p>
         <div className="settings-actions">
           <button type="button" className="btn btn-ghost" onClick={() => setConfirm('sample')}>
@@ -102,7 +94,7 @@ export default function Settings({ state, showToast }) {
       {confirm === 'clear' && (
         <ConfirmDialog
           title="Clear all data?"
-          message="This permanently deletes all sales, customers, credit entries and expenses on this device. Your cafeteria name and currency settings are kept. This cannot be undone."
+          message="This permanently deletes all sales, customers, credit entries, expenses, suppliers, purchases, payments and stock items on this device. Your cafeteria name and currency settings are kept. This cannot be undone."
           confirmLabel="Clear All Data"
           onConfirm={handleConfirm}
           onCancel={() => setConfirm(null)}
@@ -111,7 +103,7 @@ export default function Settings({ state, showToast }) {
       {confirm === 'sample' && (
         <ConfirmDialog
           title="Load sample data?"
-          message="This replaces all current sales, customers, credit entries and expenses with sample data, so you can explore the app. This cannot be undone."
+          message="This replaces all current data with sample data, so you can explore the app. This cannot be undone."
           confirmLabel="Load Sample Data"
           onConfirm={handleConfirm}
           onCancel={() => setConfirm(null)}

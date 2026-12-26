@@ -1,15 +1,22 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { PAYMENT_METHODS, PERIODS, formatMoney, todayISO } from '../utils.js';
 
-// Small shared UI pieces: icons, modal, confirm dialog, form field, empty state.
+// Small shared UI pieces: icons, modal, confirm dialog, form field,
+// period selector, search box, stat card, breakdown list, bar chart.
 
 const ICON_PATHS = {
   dashboard: 'M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z',
   sales: 'M3 17l6-6 4 4 8-8M15 7h6v6',
   credit: 'M3 8h18v8H3zM3 11h18M7 15h4',
   expenses: 'M12 3v18M7 7c0-1.7 2.2-3 5-3s5 1.3 5 3-2 2.6-5 3-5 1.3-5 3 2.2 3 5 3 5-1.3 5-3',
+  purchases: 'M3 4h2l2.4 12.2a1.5 1.5 0 001.5 1.2h8.9a1.5 1.5 0 001.5-1.2L21 8H6M9 21a1 1 0 100-2 1 1 0 000 2zM18 21a1 1 0 100-2 1 1 0 000 2z',
+  inventory: 'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8',
   ledger: 'M6 3h12v18H6zM9 8h6M9 12h6M9 16h4',
+  reports: 'M5 20V10M12 20V4M19 20v-7',
   settings: 'M12 9a3 3 0 100 6 3 3 0 000-6zM19 12a7 7 0 00-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 00-2-1.2L14.2 3h-4l-.4 2.7a7 7 0 00-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 005 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 002 1.2l.4 2.7h4l.4-2.7a7 7 0 002-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2z',
+  more: 'M5 12h.01M12 12h.01M19 12h.01',
   plus: 'M12 5v14M5 12h14',
+  alert: 'M12 4L2.5 20h19zM12 10v4M12 17.5h.01',
 };
 
 export function Icon({ name, size = 20 }) {
@@ -84,6 +91,25 @@ export function Field({ label, error, children }) {
   );
 }
 
+export function PaymentMethodField({ value, onChange, error, label = 'Payment method' }) {
+  return (
+    <Field label={label} error={error}>
+      <select value={value} onChange={(e) => onChange(e.target.value)}>
+        {PAYMENT_METHODS.map((method) => (
+          <option key={method} value={method}>
+            {method}
+          </option>
+        ))}
+      </select>
+    </Field>
+  );
+}
+
+export function MethodBadge({ method }) {
+  if (!method) return null;
+  return <span className="method-badge">{method}</span>;
+}
+
 export function EmptyState({ title, hint }) {
   return (
     <div className="empty-state">
@@ -93,14 +119,211 @@ export function EmptyState({ title, hint }) {
   );
 }
 
+/** Subtitle + action row under the top header (which carries the title). */
 export function PageHead({ title, subtitle, action }) {
+  if (!subtitle && !action) return <h1 className="sr-only">{title}</h1>;
   return (
     <div className="page-head">
-      <div>
-        <h1>{title}</h1>
-        {subtitle ? <p className="page-subtitle">{subtitle}</p> : null}
-      </div>
+      <h1 className="sr-only">{title}</h1>
+      <p className="page-subtitle">{subtitle}</p>
       {action}
+    </div>
+  );
+}
+
+/**
+ * Period selector: Today / This Week / This Month / This Year /
+ * All Time / Custom (from–to dates). Value: { period, from, to }.
+ */
+export function PeriodSelector({ value, onChange, label = 'Period', labels = {} }) {
+  const today = todayISO();
+  const customInvalid =
+    value.period === 'custom' && value.from && value.to && value.from > value.to;
+  return (
+    <div className="period-selector">
+      <div className="filter-row period-chips" role="group" aria-label={label}>
+        {PERIODS.map((p) => (
+          <button
+            key={p.id}
+            type="button"
+            className={value.period === p.id ? 'chip chip-active' : 'chip'}
+            aria-pressed={value.period === p.id}
+            onClick={() =>
+              onChange({
+                period: p.id,
+                from: value.from || today,
+                to: value.to || today,
+              })
+            }
+          >
+            {labels[p.id] || p.label}
+          </button>
+        ))}
+      </div>
+      {value.period === 'custom' && (
+        <div className="custom-range">
+          <label>
+            From
+            <input
+              type="date"
+              value={value.from || today}
+              max={today}
+              onChange={(e) => onChange({ ...value, from: e.target.value })}
+            />
+          </label>
+          <label>
+            To
+            <input
+              type="date"
+              value={value.to || today}
+              max={today}
+              onChange={(e) => onChange({ ...value, to: e.target.value })}
+            />
+          </label>
+          {customInvalid && (
+            <span className="field-error">“From” date is after “To” date.</span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function SearchBox({ value, onChange, placeholder = 'Search…' }) {
+  return (
+    <div className="search-box">
+      <input
+        type="search"
+        value={value}
+        placeholder={placeholder}
+        aria-label={placeholder}
+        onChange={(e) => onChange(e.target.value)}
+      />
+      {value && (
+        <button type="button" className="search-clear" onClick={() => onChange('')} aria-label="Clear search">
+          ×
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function StatCard({ label, value, hint, tone = 'teal', currency }) {
+  return (
+    <article className={`stat-card tone-${tone}`}>
+      <p className="stat-label">{label}</p>
+      <p className="stat-value">{formatMoney(value, currency)}</p>
+      {hint ? <p className="stat-hint">{hint}</p> : null}
+    </article>
+  );
+}
+
+/** Horizontal bar breakdown: rows of { label, total } with share bars. */
+export function BreakdownList({ rows, currency, emptyTitle, emptyHint }) {
+  if (rows.length === 0) return <EmptyState title={emptyTitle} hint={emptyHint} />;
+  const max = Math.max(1, ...rows.map((r) => r.total));
+  return (
+    <ul className="breakdown-list">
+      {rows.map((row) => (
+        <li key={row.label}>
+          <div className="breakdown-row">
+            <span>{row.label}</span>
+            <span className="amount">{formatMoney(row.total, currency)}</span>
+          </div>
+          <div className="breakdown-track">
+            <div
+              className="breakdown-fill"
+              style={{ width: `${Math.max(2, (row.total / max) * 100)}%` }}
+            />
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * Sales vs money-out bar chart. data: [{ label, sub, sales, out }]
+ * (buckets computed by the page using utils.chartBuckets).
+ */
+export function BarChart({ data, currency, outLabel = 'Expenses' }) {
+  const max = Math.max(1, ...data.flatMap((d) => [d.sales, d.out]));
+  return (
+    <div
+      className="chart"
+      style={{ gridTemplateColumns: `repeat(${Math.max(1, data.length)}, 1fr)` }}
+      role="img"
+      aria-label={`Bar chart of sales versus ${outLabel.toLowerCase()}`}
+    >
+      {data.map((bucket, i) => (
+        <div key={`${bucket.label}-${i}`} className="chart-day">
+          <div className="chart-bars">
+            <div
+              className="bar bar-sales"
+              style={{ height: `${Math.max(2, (bucket.sales / max) * 100)}%` }}
+              title={`Sales: ${formatMoney(bucket.sales, currency)}`}
+            />
+            <div
+              className="bar bar-expenses"
+              style={{ height: `${Math.max(2, (bucket.out / max) * 100)}%` }}
+              title={`${outLabel}: ${formatMoney(bucket.out, currency)}`}
+            />
+          </div>
+          <p className="chart-label">
+            {bucket.label}
+            {bucket.sub ? <span>{bucket.sub}</span> : null}
+          </p>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function ChartLegend({ outLabel = 'Expenses' }) {
+  return (
+    <div className="legend">
+      <span><i className="dot dot-sales" /> Sales</span>
+      <span><i className="dot dot-expenses" /> {outLabel}</span>
+    </div>
+  );
+}
+
+/**
+ * Duplicate-submit guard + toast handling shared by all forms.
+ * run(action, successMessage, close) — action throws on invalid data.
+ */
+export function useSaving(showToast) {
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+
+  function run(action, successMessage, close) {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      action();
+      if (successMessage) showToast(successMessage);
+      if (close) close();
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  }
+
+  return { saving, run };
+}
+
+export function FormActions({ saving, onCancel, submitLabel }) {
+  return (
+    <div className="form-actions">
+      <button type="button" className="btn btn-ghost" onClick={onCancel} disabled={saving}>
+        Cancel
+      </button>
+      <button type="submit" className="btn btn-primary" disabled={saving}>
+        {saving ? 'Saving…' : submitLabel}
+      </button>
     </div>
   );
 }

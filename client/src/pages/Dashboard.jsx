@@ -1,103 +1,208 @@
-import { cashInHand, customerBalance } from '../store.js';
-import { daysAgoISO, formatMoney, sumBy, todayISO } from '../utils.js';
-import { EmptyState, PageHead } from '../components/ui.jsx';
+import { useMemo, useState } from 'react';
+import {
+  customerBalance,
+  ledgerRows,
+  lowStockItems,
+  reportSummary,
+} from '../store.js';
+import {
+  chartBuckets,
+  daysAgoISO,
+  filterByPeriod,
+  formatDate,
+  formatMoney,
+  formatQuantity,
+  periodRange,
+  sumBy,
+  todayISO,
+} from '../utils.js';
+import {
+  BarChart,
+  BreakdownList,
+  ChartLegend,
+  EmptyState,
+  PageHead,
+  PeriodSelector,
+  StatCard,
+} from '../components/ui.jsx';
+
+const LEDGER_LABELS = {
+  sale: 'Sale',
+  payment: 'Payment received',
+  expense: 'Expense',
+  credit: 'Credit given',
+  purchase: 'Purchase',
+  supplierPayment: 'Supplier payment',
+};
 
 export default function Dashboard({ state, goTo }) {
   const { currency } = state.settings;
-  const today = todayISO();
+  const [period, setPeriod] = useState({ period: 'today', from: todayISO(), to: todayISO() });
+  // Expense details has its own period (defaults to This Month).
+  const [expensePeriod, setExpensePeriod] = useState('month');
 
-  const todaysCredit = sumBy(
-    state.creditEntries.filter((e) => e.type === 'credit' && e.date === today),
-    (e) => e.amount,
-  );
-  const todaysExpense = sumBy(state.expenses.filter((e) => e.date === today), (e) => e.amount);
-  const todaysSales = sumBy(state.sales.filter((s) => s.date === today), (s) => s.amount);
-  const cash = cashInHand(state);
+  const range = periodRange(period.period, period);
+  const summary = reportSummary(state, range);
+  const periodLabel = range.label;
 
   const stats = [
-    { label: "Today's Credit", value: todaysCredit, hint: 'Credit given today', tone: 'amber' },
-    { label: "Today's Expense", value: todaysExpense, hint: 'Spent today', tone: 'red' },
-    { label: 'Total Sales (Today)', value: todaysSales, hint: 'Sales recorded today', tone: 'teal' },
-    { label: 'Cash in Hand', value: cash, hint: 'Sales + payments − expenses', tone: 'navy' },
+    {
+      label: period.period === 'today' ? "Today's Credit" : `Credit Given — ${periodLabel}`,
+      value: summary.totalCreditGiven,
+      hint: 'Added to customer balances',
+      tone: 'amber',
+    },
+    {
+      label: period.period === 'today' ? "Today's Expense" : `Expenses — ${periodLabel}`,
+      value: summary.totalExpenses,
+      hint: 'Day-to-day costs paid',
+      tone: 'red',
+    },
+    {
+      label: period.period === 'today' ? 'Total Sales (Today)' : `Total Sales — ${periodLabel}`,
+      value: summary.totalSales,
+      hint: 'Sales recorded in this period',
+      tone: 'teal',
+    },
+    {
+      label: 'Cash in Hand',
+      value: summary.cashInHand,
+      hint: 'All time: sales + collected − expenses − supplier payments',
+      tone: 'navy',
+    },
   ];
 
-  // Last 7 days, oldest first, for the sales-vs-expenses chart.
-  const days = Array.from({ length: 7 }, (_, i) => {
-    const date = daysAgoISO(6 - i);
-    const d = new Date(`${date}T00:00:00`);
+  const miniStats = [
+    {
+      label: 'Outstanding Credit',
+      value: summary.outstandingCredit,
+      hint: 'Customers still owe this',
+      tone: 'amber',
+      page: 'credit',
+    },
+    {
+      label: 'Supplier Payable',
+      value: summary.supplierPayable,
+      hint: 'Still to pay suppliers',
+      tone: 'red',
+      page: 'purchases',
+    },
+    {
+      label: `Net Cash Flow — ${periodLabel}`,
+      value: summary.netCashFlow,
+      hint: 'Money in − money out, this period',
+      tone: 'teal',
+      page: 'reports',
+    },
+  ];
+
+  // Chart: for "Today" show the last 7 days (one day alone is not a chart);
+  // every other period charts its own buckets.
+  const chart = useMemo(() => {
+    const chartRange =
+      period.period === 'today'
+        ? { from: daysAgoISO(6), to: todayISO(), label: 'Last 7 Days' }
+        : range;
+    const earliest = [...state.sales, ...state.expenses]
+      .map((r) => r.date)
+      .sort()[0];
+    const buckets = chartBuckets(period.period, chartRange, earliest);
     return {
-      date,
-      label: d.toLocaleDateString('en-GB', { weekday: 'short' }),
-      dayNum: d.getDate(),
-      sales: sumBy(state.sales.filter((s) => s.date === date), (s) => s.amount),
-      expenses: sumBy(state.expenses.filter((e) => e.date === date), (e) => e.amount),
+      title: `Sales vs Expenses — ${chartRange.label}`,
+      data: buckets.map((bucket) => ({
+        label: bucket.label,
+        sub: bucket.sub,
+        sales: sumBy(
+          state.sales.filter((s) => s.date >= bucket.from && s.date <= bucket.to),
+          (s) => s.amount,
+        ),
+        out: sumBy(
+          state.expenses.filter((e) => e.date >= bucket.from && e.date <= bucket.to),
+          (e) => e.amount,
+        ),
+      })),
     };
-  });
-  const chartMax = Math.max(1, ...days.flatMap((d) => [d.sales, d.expenses]));
+    // range is derived from period; state changes re-run via state dep.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state, period]);
 
   const creditCustomers = state.customers
     .map((c) => ({ ...c, balance: customerBalance(c.id, state) }))
     .filter((c) => c.balance > 0)
     .sort((a, b) => b.balance - a.balance);
-  const totalOutstanding = sumBy(creditCustomers, (c) => c.balance);
 
-  // Expense breakdown for the current calendar month.
-  const monthPrefix = today.slice(0, 7);
-  const monthExpenses = state.expenses.filter((e) => e.date.startsWith(monthPrefix));
-  const monthTotal = sumBy(monthExpenses, (e) => e.amount);
+  const expenseRange = periodRange(expensePeriod, {});
+  const periodExpenses = filterByPeriod(state.expenses, expenseRange);
+  const expenseTotal = sumBy(periodExpenses, (e) => e.amount);
   const byCategory = Object.entries(
-    monthExpenses.reduce((acc, e) => {
+    periodExpenses.reduce((acc, e) => {
       acc[e.category] = (acc[e.category] || 0) + e.amount;
       return acc;
     }, {}),
   )
-    .map(([category, total]) => ({ category, total }))
+    .map(([label, total]) => ({ label, total }))
     .sort((a, b) => b.total - a.total);
+
+  const recent = useMemo(() => ledgerRows(state).slice(-6).reverse(), [state]);
+  const lowStock = lowStockItems(state);
 
   return (
     <>
-      <PageHead title="Dashboard" subtitle="Today at a glance" />
+      <PageHead title="Dashboard" subtitle="Your cafeteria at a glance" />
+      <PeriodSelector value={period} onChange={setPeriod} label="Dashboard period" />
 
       <section className="stat-grid">
         {stats.map((stat) => (
-          <article key={stat.label} className={`stat-card tone-${stat.tone}`}>
-            <p className="stat-label">{stat.label}</p>
-            <p className="stat-value">{formatMoney(stat.value, currency)}</p>
-            <p className="stat-hint">{stat.hint}</p>
-          </article>
+          <StatCard key={stat.label} {...stat} currency={currency} />
         ))}
       </section>
 
+      <section className="stat-grid stat-grid-3">
+        {miniStats.map((stat) => (
+          <button
+            key={stat.label}
+            type="button"
+            className="stat-card-button"
+            onClick={() => goTo(stat.page)}
+            title={`Open ${stat.page}`}
+          >
+            <StatCard {...stat} currency={currency} />
+          </button>
+        ))}
+      </section>
+
+      {lowStock.length > 0 && (
+        <section className="card alert-card">
+          <div className="card-head">
+            <h2>Low Stock Alert</h2>
+            <button type="button" className="link-btn" onClick={() => goTo('inventory')}>
+              Open Inventory
+            </button>
+          </div>
+          <ul className="simple-list">
+            {lowStock.map((item) => (
+              <li key={item.id}>
+                <div>
+                  <p className="list-main">{item.name}</p>
+                  <p className="list-sub">
+                    Low-stock level: {formatQuantity(item.lowStockThreshold)} {item.unit}
+                  </p>
+                </div>
+                <span className="amount amount-out">
+                  {formatQuantity(item.quantity)} {item.unit} left
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       <section className="card">
         <div className="card-head">
-          <h2>Sales vs Expenses — Last 7 Days</h2>
-          <div className="legend">
-            <span><i className="dot dot-sales" /> Sales</span>
-            <span><i className="dot dot-expenses" /> Expenses</span>
-          </div>
+          <h2>{chart.title}</h2>
+          <ChartLegend />
         </div>
-        <div className="chart" role="img" aria-label="Bar chart of sales versus expenses for the last 7 days">
-          {days.map((day) => (
-            <div key={day.date} className="chart-day">
-              <div className="chart-bars">
-                <div
-                  className="bar bar-sales"
-                  style={{ height: `${Math.max(2, (day.sales / chartMax) * 100)}%` }}
-                  title={`Sales: ${formatMoney(day.sales, currency)}`}
-                />
-                <div
-                  className="bar bar-expenses"
-                  style={{ height: `${Math.max(2, (day.expenses / chartMax) * 100)}%` }}
-                  title={`Expenses: ${formatMoney(day.expenses, currency)}`}
-                />
-              </div>
-              <p className="chart-label">
-                {day.label}
-                <span>{day.dayNum}</span>
-              </p>
-            </div>
-          ))}
-        </div>
+        <BarChart data={chart.data} currency={currency} />
       </section>
 
       <div className="two-col">
@@ -124,7 +229,7 @@ export default function Dashboard({ state, goTo }) {
                 ))}
               </ul>
               <p className="card-foot">
-                Total outstanding: <strong>{formatMoney(totalOutstanding, currency)}</strong>
+                Total outstanding: <strong>{formatMoney(summary.outstandingCredit, currency)}</strong>
               </p>
             </>
           )}
@@ -132,31 +237,75 @@ export default function Dashboard({ state, goTo }) {
 
         <section className="card">
           <div className="card-head">
-            <h2>Expenses by Category</h2>
-            <span className="card-head-note">This month</span>
+            <h2>Expense Details</h2>
+            <label className="inline-select">
+              <span className="sr-only">Expense period</span>
+              <select value={expensePeriod} onChange={(e) => setExpensePeriod(e.target.value)}>
+                <option value="today">Today</option>
+                <option value="week">This Week</option>
+                <option value="month">This Month</option>
+                <option value="year">This Year</option>
+                <option value="all">All Time</option>
+              </select>
+            </label>
           </div>
-          {byCategory.length === 0 ? (
-            <EmptyState title="No expenses this month" hint="Add expenses to see the breakdown." />
-          ) : (
-            <ul className="breakdown-list">
-              {byCategory.map(({ category, total }) => (
-                <li key={category}>
-                  <div className="breakdown-row">
-                    <span>{category}</span>
-                    <span className="amount">{formatMoney(total, currency)}</span>
-                  </div>
-                  <div className="breakdown-track">
-                    <div
-                      className="breakdown-fill"
-                      style={{ width: `${monthTotal > 0 ? (total / monthTotal) * 100 : 0}%` }}
-                    />
-                  </div>
-                </li>
-              ))}
-            </ul>
+          <BreakdownList
+            rows={byCategory}
+            currency={currency}
+            emptyTitle={`No expenses — ${expenseRange.label.toLowerCase()}`}
+            emptyHint="Add expenses to see the breakdown."
+          />
+          {byCategory.length > 0 && (
+            <p className="card-foot">
+              Total ({expenseRange.label}): <strong>{formatMoney(expenseTotal, currency)}</strong>
+            </p>
           )}
         </section>
       </div>
+
+      <section className="card recent-card">
+        <div className="card-head">
+          <h2>Recent Transactions</h2>
+          <button type="button" className="link-btn" onClick={() => goTo('ledger')}>
+            Open Ledger
+          </button>
+        </div>
+        {recent.length === 0 ? (
+          <EmptyState title="No transactions yet" hint="Sales, payments and expenses will appear here." />
+        ) : (
+          <ul className="entry-list">
+            {recent.map((row) => (
+              <li key={row.id} className="entry-row">
+                <div className="entry-main">
+                  <p className="list-main">
+                    {row.title}
+                    <span className={`type-badge type-${row.type}`}>{LEDGER_LABELS[row.type]}</span>
+                  </p>
+                  <p className="list-sub">
+                    {formatDate(row.date)}
+                    {row.paymentMethod ? ` · ${row.paymentMethod}` : ''}
+                    {row.note ? ` · ${row.note}` : ''}
+                  </p>
+                </div>
+                <span
+                  className={
+                    row.cashEffect < 0
+                      ? 'amount amount-out'
+                      : row.type === 'credit'
+                        ? 'amount amount-credit'
+                        : 'amount amount-in'
+                  }
+                >
+                  {row.type === 'expense' || row.type === 'purchase' || row.type === 'supplierPayment'
+                    ? '− '
+                    : '+ '}
+                  {formatMoney(row.amount, currency)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
     </>
   );
 }
