@@ -39,16 +39,22 @@ export function Icon({ name, size = 20 }) {
 
 export function Modal({ title, onClose, children }) {
   const panelRef = useRef(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
+  // Focus the first field only when the popup opens. This must run
+  // once: onClose is a new function on every render, and depending on
+  // it here would steal focus back to the first field on every
+  // keystroke while typing in another input.
   useEffect(() => {
     const onKey = (e) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') onCloseRef.current();
     };
     document.addEventListener('keydown', onKey);
     const first = panelRef.current?.querySelector('input, select, textarea, button');
     first?.focus();
     return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, []);
 
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
