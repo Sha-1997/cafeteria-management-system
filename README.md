@@ -27,6 +27,9 @@ the same data is available on every device.
 - **Reports** — Daily / Weekly / Monthly / Yearly / Custom summaries,
   category and payment-method breakdowns, top credit customers,
   CSV export (summary + ledger) and print
+- **Online payments** — send credit customers a card/UPI payment link
+  (Stripe for AED, Razorpay for INR, partial amounts allowed); paid
+  links are recorded automatically via verified webhooks
 - **Login & roles** — owner (everything) and cashier (add + view,
   cannot delete or change settings), enforced on the server
 - **Settings** — cafeteria name, currency (AED/INR), user management,
@@ -148,3 +151,34 @@ cafeteria-management-system/
 ├── client/    React frontend (see client/README.md)
 └── server/    Express + MySQL API (see server/README.md)
 ```
+
+## Online payments (card / UPI payment links)
+
+Credit customers can pay online: on the **Credit** page, tap
+**Payment Link** for a customer, choose the amount (full balance or a
+smaller part amount), and send them the link (Copy or WhatsApp). They
+pay on the gateway's hosted page — card/UPI details never touch this
+app — and the payment is recorded in the books automatically when the
+gateway confirms it by webhook.
+
+- Currency **AED** → **Stripe** (cards, Apple Pay). Get test keys at
+  https://dashboard.stripe.com (Developers → API keys, `sk_test_...`).
+- Currency **INR** → **Razorpay** (UPI, cards). Get test keys at
+  https://dashboard.razorpay.com (Settings → API Keys, Test Mode,
+  `rzp_test_...`).
+- Put the keys in `server/.env` (see `server/.env.example`) and
+  register the webhook endpoint in the gateway dashboard:
+  `https://YOUR-SERVER/api/webhooks/stripe` (event
+  `checkout.session.completed`) or
+  `https://YOUR-SERVER/api/webhooks/razorpay` (event
+  `payment_link.paid`), then put the webhook secret in `server/.env`.
+  Webhooks need a public HTTPS address — when testing on your laptop,
+  expose the server with a tunnel such as
+  [ngrok](https://ngrok.com) (`ngrok http 5000`) and use that URL.
+- Without keys, online payments are simply off and manual payment
+  recording works as before. Settings → Online Payments shows the
+  current setup status.
+- Paying **suppliers** stays a recorded payment (cash/card/bank in
+  Purchases, partial amounts allowed): sending money out needs
+  supplier bank details and payout/KYC rails, which is a different
+  product from collecting customer payments.

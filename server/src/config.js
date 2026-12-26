@@ -42,4 +42,21 @@ export const config = {
     password: process.env.DB_PASSWORD || '',
     database: process.env.DB_NAME || 'cafeteria_management',
   },
+  // Online payments (optional). Keys live ONLY in server/.env — never in
+  // the client, never in git. Without keys, online payment links return a
+  // clean "not set up yet" message and manual recording keeps working.
+  // Gateway is chosen by the settings currency (AED -> Stripe,
+  // INR -> Razorpay) unless PAYMENT_GATEWAY forces one.
+  payments: {
+    gatewayOverride: (process.env.PAYMENT_GATEWAY || '').trim().toLowerCase(),
+    stripe: {
+      secretKey: (process.env.STRIPE_SECRET_KEY || '').trim(),
+      webhookSecret: (process.env.STRIPE_WEBHOOK_SECRET || '').trim(),
+    },
+    razorpay: {
+      keyId: (process.env.RAZORPAY_KEY_ID || '').trim(),
+      keySecret: (process.env.RAZORPAY_KEY_SECRET || '').trim(),
+      webhookSecret: (process.env.RAZORPAY_WEBHOOK_SECRET || '').trim(),
+    },
+  },
 };

@@ -8,6 +8,7 @@ import { withTransaction } from '../db/pool.js';
 import { PAYMENT_METHODS, daysAgoISO, round2, todayISO } from '../utils/validation.js';
 
 const BUSINESS_TABLES = [
+  'payment_links',
   'supplier_payments', 'purchases', 'credit_entries', 'stock_adjustments',
   'expenses', 'sales', 'stock_items', 'suppliers', 'customers',
 ];

@@ -158,3 +158,29 @@ CREATE TABLE IF NOT EXISTS stock_adjustments (
   CONSTRAINT fk_stock_adjustments_item FOREIGN KEY (item_id)
     REFERENCES stock_items (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Online payment links sent to credit customers (Stripe Checkout for AED,
+-- Razorpay Payment Link for INR). A link starts 'pending'; only a verified
+-- gateway webhook marks it 'paid' and creates the credit_entries payment
+-- row it points to. Creating a newer link expires older pending ones.
+CREATE TABLE IF NOT EXISTS payment_links (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  customer_id BIGINT UNSIGNED NOT NULL,
+  gateway ENUM('stripe', 'razorpay') NOT NULL,
+  gateway_ref VARCHAR(190) NULL,
+  url VARCHAR(500) NOT NULL DEFAULT '',
+  amount DECIMAL(12,2) NOT NULL,
+  currency ENUM('AED', 'INR') NOT NULL,
+  status ENUM('pending', 'paid', 'expired', 'failed') NOT NULL DEFAULT 'pending',
+  credit_entry_id BIGINT UNSIGNED NULL,
+  paid_at TIMESTAMP NULL DEFAULT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_payment_links_customer (customer_id),
+  KEY idx_payment_links_gateway_ref (gateway, gateway_ref),
+  CONSTRAINT fk_payment_links_customer FOREIGN KEY (customer_id)
+    REFERENCES customers (id) ON DELETE CASCADE,
+  CONSTRAINT fk_payment_links_credit_entry FOREIGN KEY (credit_entry_id)
+    REFERENCES credit_entries (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

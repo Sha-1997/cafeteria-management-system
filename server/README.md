@@ -41,7 +41,7 @@ MySQL 8 (or MariaDB 10.4+). Money is `DECIMAL(12,2)`, quantities
 
 `users`, `settings`, `sales`, `customers`, `credit_entries`,
 `expenses`, `suppliers`, `purchases`, `supplier_payments`,
-`stock_items`, `stock_adjustments` — with foreign keys, indexes on
+`stock_items`, `stock_adjustments`, `payment_links` — with foreign keys, indexes on
 date/customer/supplier columns, and `created_at`/`updated_at` audit
 timestamps on every table.
 
@@ -120,3 +120,46 @@ server/
 - Run `npm start` (or a process manager such as PM2) behind a
   reverse proxy. Back up the MySQL database regularly — it now holds
   the only copy of the books.
+
+## Online payments (Stripe / Razorpay)
+
+Collect credit payments from customers through hosted payment links —
+Stripe Checkout for AED, Razorpay Payment Links for INR (chosen by the
+settings currency, or forced with `PAYMENT_GATEWAY=stripe|razorpay`).
+Partial amounts are allowed, up to the customer's outstanding balance.
+Card/UPI details never touch this server.
+
+Flow: `POST /api/customers/:id/payment-link` {amount} (owner+cashier)
+validates the amount against the live balance in a transaction, expires
+the customer's older pending links, stores a `payment_links` row, and
+returns the gateway URL. The payment enters the books **only** when the
+gateway webhook confirms it:
+
+- `POST /api/webhooks/stripe` — verifies the `Stripe-Signature` header
+  with `STRIPE_WEBHOOK_SECRET` over the raw body; handles
+  `checkout.session.completed`.
+- `POST /api/webhooks/razorpay` — verifies the `X-Razorpay-Signature`
+  HMAC with `RAZORPAY_WEBHOOK_SECRET`; handles `payment_link.paid`.
+
+Bad signature → 400, no state change. A verified paid event is applied
+in one transaction (link row locked): duplicate deliveries are no-ops,
+amount/currency mismatches and payments that now exceed the balance
+are not applied and are logged for manual review. The credit payment
+entry is recorded as method `Card` (Stripe) or `UPI / Online`
+(Razorpay) with note "Online payment".
+
+Setup: put the keys in `server/.env` (see `.env.example` — Stripe test
+keys from dashboard.stripe.com → Developers → API keys; Razorpay test
+keys from dashboard.razorpay.com → Settings → API Keys, Test Mode) and
+register the webhook URL above in the gateway dashboard, copying its
+signing secret into `.env`. Webhooks require a public HTTPS URL; for
+local testing use a tunnel such as `ngrok http 5000`. Without keys the
+payment-link endpoint returns a clean 503 and everything else keeps
+working. `GET /api/settings/payment-status` (owner) reports the setup
+state without exposing secrets. `GET /api/customers/:id/payment-links`
+lists a customer's recent links; they are also included in
+`/api/state` as `paymentLinks`.
+
+Supplier payments are deliberately not gateway payouts (they need
+supplier bank/KYC payout rails); they remain recorded payments in
+Purchases, partial amounts included.

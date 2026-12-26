@@ -611,6 +611,9 @@ export default function Purchases({ state, showToast }) {
             <p className="form-note">
               Still payable on this purchase:{' '}
               <strong>{formatMoney(purchaseRemaining(payForm.purchaseId, state), currency)}</strong>
+              <br />
+              You can pay part of the balance now — enter any amount up to the
+              payable amount, and the rest stays payable for later.
             </p>
             <Field label="Date" error={errors.date}>
               <input

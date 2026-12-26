@@ -2,9 +2,11 @@ import { useState } from 'react';
 import {
   addCreditEntry,
   addCustomer,
+  createPaymentLink,
   customerBalance,
   deleteCreditEntry,
   deleteCustomer,
+  loadState,
   totalOutstandingCredit,
   updateCustomer,
 } from '../store.js';
@@ -39,6 +41,7 @@ export default function Credit({ state, showToast }) {
   const { currency } = state.settings;
   const [customerForm, setCustomerForm] = useState(null); // {id?, name, phone}
   const [entryForm, setEntryForm] = useState(null); // {customer, type, date, amount, paymentMethod, note}
+  const [linkForm, setLinkForm] = useState(null); // {customer, amount, result, error}
   const [errors, setErrors] = useState({});
   const [expandedId, setExpandedId] = useState(null);
   const [confirm, setConfirm] = useState(null); // {title, message, action}
@@ -108,6 +111,48 @@ export default function Credit({ state, showToast }) {
       entryForm.type === 'credit' ? 'Credit given.' : 'Payment received.',
       () => setEntryForm(null),
     );
+  }
+
+  function submitLink(e) {
+    e.preventDefault();
+    const balance = customerBalance(linkForm.customer.id, state);
+    let amountError = validateAmount(linkForm.amount);
+    if (!amountError && Number(linkForm.amount) > balance) {
+      amountError = `Payment link cannot be more than the outstanding balance (${formatMoney(balance, currency)}).`;
+    }
+    setErrors({ amount: amountError });
+    if (amountError) return;
+    run(async () => {
+      try {
+        const result = await createPaymentLink(linkForm.customer.id, linkForm.amount);
+        setLinkForm((current) => ({ ...current, result, error: null }));
+      } catch (err) {
+        // e.g. gateway keys not set up yet — show it inside the modal.
+        setLinkForm((current) => ({ ...current, result: null, error: err.message }));
+        throw err;
+      }
+    }, 'Payment link created.');
+  }
+
+  function linksFor(customerId) {
+    return (state.paymentLinks || []).filter((link) => link.customerId === customerId);
+  }
+
+  function whatsappUrl(customer, link) {
+    const text =
+      `Hello ${customer.name}, please pay ${formatMoney(link.amount, link.currency)} ` +
+      `towards your cafeteria credit balance using this secure link: ${link.url}`;
+    const digits = (customer.phone || '').replace(/\D/g, '');
+    return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
+  }
+
+  async function copyLink(url) {
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast('Payment link copied.');
+    } catch {
+      showToast('Could not copy — long-press the link to copy it.', 'error');
+    }
   }
 
   function historyFor(customerId) {
@@ -196,6 +241,23 @@ export default function Credit({ state, showToast }) {
                   <button
                     type="button"
                     className="btn btn-small btn-ghost"
+                    disabled={customer.balance === 0}
+                    title={customer.balance === 0 ? 'No outstanding balance' : 'Send a card/UPI payment link'}
+                    onClick={() => {
+                      setErrors({});
+                      setLinkForm({
+                        customer,
+                        amount: String(customer.balance),
+                        result: null,
+                        error: null,
+                      });
+                    }}
+                  >
+                    Payment Link
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-small btn-ghost"
                     onClick={() => setExpandedId(expanded ? null : customer.id)}
                   >
                     {expanded ? 'Hide History' : 'History'}
@@ -234,6 +296,44 @@ export default function Credit({ state, showToast }) {
                     Delete
                   </button>
                 </div>
+
+                {expanded && linksFor(customer.id).length > 0 && (
+                  <div className="payment-links">
+                    <div className="payment-links-head">
+                      <span>Online payment links</span>
+                      <button
+                        type="button"
+                        className="btn btn-small btn-ghost"
+                        onClick={() => loadState().catch((err) => showToast(err.message, 'error'))}
+                      >
+                        Refresh status
+                      </button>
+                    </div>
+                    <ul className="entry-list">
+                      {linksFor(customer.id).slice(0, 5).map((link) => (
+                        <li key={link.id} className="entry-row">
+                          <div className="entry-main">
+                            <p className="list-main">
+                              {formatMoney(link.amount, link.currency)}
+                              <span className="list-date"> · {link.gateway === 'stripe' ? 'Stripe (card)' : 'Razorpay (UPI/card)'}</span>
+                              <span className={`method-badge link-status-${link.status}`}>{link.status}</span>
+                            </p>
+                            {link.status === 'pending' && link.url ? (
+                              <p className="list-sub payment-link-url">{link.url}</p>
+                            ) : null}
+                          </div>
+                          {link.status === 'pending' && link.url ? (
+                            <div className="row-actions">
+                              <button type="button" className="btn btn-small btn-ghost" onClick={() => copyLink(link.url)}>
+                                Copy
+                              </button>
+                            </div>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
 
                 {expanded &&
                   (history.length === 0 ? (
@@ -372,6 +472,65 @@ export default function Credit({ state, showToast }) {
               saving={saving}
               onCancel={() => setEntryForm(null)}
               submitLabel={entryForm.type === 'credit' ? 'Give Credit' : 'Receive Payment'}
+            />
+          </form>
+        </Modal>
+      )}
+
+      {linkForm && (
+        <Modal
+          title={`Payment Link — ${linkForm.customer.name}`}
+          onClose={() => setLinkForm(null)}
+        >
+          <form onSubmit={submitLink} noValidate>
+            <p className="form-note">
+              Outstanding balance:{' '}
+              <strong>{formatMoney(customerBalance(linkForm.customer.id, state), currency)}</strong>
+              <br />
+              Send a secure card/UPI payment link. The full balance is filled in —
+              change it to collect a smaller part amount now.
+            </p>
+            <Field label={`Amount (${currency})`} error={errors.amount}>
+              <input
+                type="text"
+                inputMode="decimal"
+                placeholder="e.g. 50"
+                value={linkForm.amount}
+                onChange={(e) =>
+                  setLinkForm({ ...linkForm, amount: e.target.value, result: null, error: null })
+                }
+              />
+            </Field>
+            {linkForm.error && <p className="form-note form-note-error">{linkForm.error}</p>}
+            {linkForm.result && (
+              <div className="form-note">
+                <p>
+                  Link ready ({linkForm.result.gateway === 'stripe' ? 'Stripe' : 'Razorpay'}):{' '}
+                  <strong>{formatMoney(linkForm.result.amount, linkForm.result.currency)}</strong>
+                </p>
+                <p className="payment-link-url">{linkForm.result.url}</p>
+                <div className="payment-link-actions">
+                  <button type="button" className="btn btn-small btn-primary" onClick={() => copyLink(linkForm.result.url)}>
+                    Copy Link
+                  </button>
+                  <a
+                    className="btn btn-small btn-ghost"
+                    href={whatsappUrl(linkForm.customer, linkForm.result)}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Send on WhatsApp
+                  </a>
+                </div>
+                <p className="list-sub">
+                  When the customer pays, the payment is recorded here automatically.
+                </p>
+              </div>
+            )}
+            <FormActions
+              saving={saving}
+              onCancel={() => setLinkForm(null)}
+              submitLabel="Generate Link"
             />
           </form>
         </Modal>

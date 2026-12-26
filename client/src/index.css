@@ -529,3 +529,16 @@ ul { margin: 0; padding: 0; list-style: none; }
 @media print {
   .login-wrap { display: none !important; }
 }
+
+/* Online payment links (Credit page) */
+.payment-links { margin-top: 14px; }
+.payment-links-head {
+  display: flex; justify-content: space-between; align-items: center;
+  font-weight: 600; font-size: 14px; margin-bottom: 6px;
+}
+.payment-link-url { word-break: break-all; }
+.payment-link-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+.form-note-error { color: var(--danger, #b91c1c); }
+.link-status-paid { color: var(--success, #15803d); }
+.link-status-pending { color: var(--warning, #b45309); }
+.link-status-expired, .link-status-failed { opacity: 0.65; }

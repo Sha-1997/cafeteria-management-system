@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
-  clearAllData, createUser, listUsers, loadSampleData, updateSettings,
+  clearAllData, createUser, fetchPaymentStatus, listUsers, loadSampleData, updateSettings,
 } from '../store.js';
 import { CURRENCIES, validateCafeteriaName } from '../utils.js';
 import { ConfirmDialog, Field, PageHead, useSaving } from '../components/ui.jsx';
@@ -14,6 +14,7 @@ export default function Settings({ state, showToast, user }) {
   const { saving, run } = useSaving(showToast);
 
   const [users, setUsers] = useState([]);
+  const [paymentStatus, setPaymentStatus] = useState(null);
   const [userForm, setUserForm] = useState({ name: '', email: '', password: '', role: 'cashier' });
 
   useEffect(() => {
@@ -26,6 +27,9 @@ export default function Settings({ state, showToast, user }) {
     listUsers()
       .then(setUsers)
       .catch((err) => showToast(err.message, 'error'));
+    fetchPaymentStatus()
+      .then(setPaymentStatus)
+      .catch(() => setPaymentStatus(null));
   }, [isOwner, showToast]);
 
   const recordCount =
@@ -91,6 +95,27 @@ export default function Settings({ state, showToast, user }) {
           )}
         </form>
       </section>
+
+      {isOwner && (
+        <section className="card settings-card">
+          <h2>Online Payments</h2>
+          {paymentStatus ? (
+            <p className="settings-text">
+              Gateway for {paymentStatus.currency}:{' '}
+              <strong>{paymentStatus.gateway === 'stripe' ? 'Stripe (card / Apple Pay)' : 'Razorpay (UPI / card)'}</strong>
+              <br />
+              {paymentStatus.configured
+                ? 'Payment links are switched on. Use “Payment Link” on the Credit page to collect a customer payment online.'
+                : 'Not set up yet. Add the gateway keys to server/.env (see README) to switch on payment links. Manual payment recording works either way.'}
+              {paymentStatus.configured && !paymentStatus.webhookConfigured
+                ? ' Warning: the webhook secret is missing, so paid links will not be recorded automatically.'
+                : ''}
+            </p>
+          ) : (
+            <p className="settings-text">Checking online payment setup…</p>
+          )}
+        </section>
+      )}
 
       {isOwner && (
         <section className="card settings-card">

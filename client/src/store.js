@@ -44,6 +44,7 @@ function emptyState() {
     supplierPayments: [],
     inventoryItems: [],
     stockAdjustments: [],
+    paymentLinks: [],
   };
 }
 
@@ -183,6 +184,25 @@ export function addCreditEntry({ customerId, ...fields }) {
 }
 export function deleteCreditEntry(id) {
   return mutate(`/customers/entries/${id}`, { method: 'DELETE' });
+}
+
+/**
+ * Create an online payment link for a credit customer (partial amount
+ * allowed, up to their balance). The payment itself is recorded by the
+ * server only when the gateway webhook confirms it — refresh state to
+ * see the link turn "paid".
+ */
+export function createPaymentLink(customerId, amount) {
+  return mutate(`/customers/${customerId}/payment-link`, {
+    method: 'POST',
+    body: { amount },
+  }, 'paymentLink');
+}
+
+/** Owner-only: { gateway, currency, configured, webhookConfigured }. */
+export async function fetchPaymentStatus() {
+  const { paymentStatus } = await api('/settings/payment-status');
+  return paymentStatus;
 }
 
 export function addSupplier(fields) {

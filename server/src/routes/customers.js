@@ -17,6 +17,9 @@ import {
   validateName, validateNote, validatePaymentMethod, validatePhone,
 } from '../utils/validation.js';
 import { cleanNote, duplicateNameError, findById, idParam } from './helpers.js';
+import {
+  createPaymentLinkForCustomer, listPaymentLinks,
+} from '../services/payments/index.js';
 
 const router = Router();
 
@@ -145,3 +148,21 @@ router.delete('/entries/:entryId', requireOwner, asyncHandler(async (req, res) =
 }));
 
 export default router;
+
+// Online payment link for a credit customer (owner + cashier). Partial
+// amounts are allowed, up to the outstanding balance. The payment only
+// enters the books when the gateway webhook confirms it (webhooks.js).
+// Without gateway keys in server/.env this returns a clean 503.
+router.post('/:id/payment-link', asyncHandler(async (req, res) => {
+  const customerId = idParam(req, 'customer');
+  const { amount } = req.body ?? {};
+  guard(validateAmount(amount));
+  const paymentLink = await createPaymentLinkForCustomer(customerId, parseAmount(amount));
+  res.status(201).json({ paymentLink });
+}));
+
+// Recent payment links for one customer, with pending/paid status.
+router.get('/:id/payment-links', asyncHandler(async (req, res) => {
+  const customerId = idParam(req, 'customer');
+  res.json({ paymentLinks: await listPaymentLinks(customerId) });
+}));

@@ -24,12 +24,17 @@ import suppliersRoutes from './routes/suppliers.js';
 import purchasesRoutes from './routes/purchases.js';
 import stockRoutes from './routes/stock.js';
 import settingsRoutes from './routes/settings.js';
+import webhookRoutes from './routes/webhooks.js';
 
 const app = express();
 
 app.disable('x-powered-by');
 app.use(helmet());
 app.use(cors({ origin: config.clientOrigin, credentials: true }));
+// Payment webhooks first, with the RAW body: gateway signatures are
+// computed over the exact bytes sent, so JSON parsing must not run first.
+// These routes authenticate by signature instead of the login cookie.
+app.use('/api/webhooks', express.raw({ type: 'application/json', limit: '100kb' }), webhookRoutes);
 app.use(express.json({ limit: '100kb' }));
 app.use(cookieParser());
 

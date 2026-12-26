@@ -8,6 +8,7 @@ import { clearBusinessData, replaceWithSampleData } from '../services/sampleData
 import { getSettings } from '../services/stateService.js';
 import { HttpError, asyncHandler, guard } from '../utils/httpError.js';
 import { CURRENCIES, cleanName, validateCafeteriaName } from '../utils/validation.js';
+import { paymentStatus } from '../services/payments/index.js';
 
 const router = Router();
 router.use(requireOwner);
@@ -25,6 +26,11 @@ router.put('/', asyncHandler(async (req, res) => {
     [cleanName(cafeteriaName), currency],
   );
   res.json({ settings: await getSettings() });
+}));
+
+// Online payment setup status (owner only, read-only, no secret values).
+router.get('/payment-status', asyncHandler(async (req, res) => {
+  res.json({ paymentStatus: await paymentStatus() });
 }));
 
 // Remove every business record; settings and user accounts are kept.
