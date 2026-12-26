@@ -266,6 +266,7 @@ ul { margin: 0; padding: 0; list-style: none; }
   outline: 2px solid rgba(20, 184, 166, 0.45); border-color: var(--teal);
 }
 .field-error { display: block; color: var(--red); font-size: 13px; margin-top: 6px; }
+.field-hint { color: var(--muted); font-size: 12.5px; margin-top: 4px; display: block; }
 .form-note { background: var(--bg); border-radius: 10px; padding: 11px 13px; font-size: 14px; margin-bottom: 15px; }
 .confirm-message { color: var(--muted); font-size: 15px; line-height: 1.55; }
 .form-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }

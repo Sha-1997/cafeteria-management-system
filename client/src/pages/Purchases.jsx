@@ -28,7 +28,9 @@ import {
   validateItemName,
   validateName,
   validateNote,
+  validatePaymentLink,
   validatePaymentMethod,
+  validatePayoutNote,
   validatePhone,
 } from '../utils.js';
 import {
@@ -120,6 +122,8 @@ export default function Purchases({ state, showToast }) {
     const nextErrors = {
       name: validateName(supplierForm.name, 'Supplier name'),
       phone: validatePhone(supplierForm.phone),
+      paymentLink: validatePaymentLink(supplierForm.paymentLink),
+      payoutNote: validatePayoutNote(supplierForm.payoutNote),
     };
     setErrors(nextErrors);
     if (Object.values(nextErrors).some(Boolean)) return;
@@ -245,7 +249,7 @@ export default function Purchases({ state, showToast }) {
               className="btn btn-ghost"
               onClick={() => {
                 setErrors({});
-                setSupplierForm({ name: '', phone: '' });
+                setSupplierForm({ name: '', phone: '', paymentLink: '', payoutNote: '' });
               }}
             >
               <Icon name="plus" size={16} /> Add Supplier
@@ -320,7 +324,13 @@ export default function Purchases({ state, showToast }) {
                     className="btn btn-small btn-ghost"
                     onClick={() => {
                       setErrors({});
-                      setSupplierForm({ id: supplier.id, name: supplier.name, phone: supplier.phone || '' });
+                      setSupplierForm({
+                          id: supplier.id,
+                          name: supplier.name,
+                          phone: supplier.phone || '',
+                          paymentLink: supplier.paymentLink || '',
+                          payoutNote: supplier.payoutNote || '',
+                        });
                     }}
                   >
                     Edit
@@ -497,6 +507,28 @@ export default function Purchases({ state, showToast }) {
                 onChange={(e) => setSupplierForm({ ...supplierForm, phone: e.target.value })}
               />
             </Field>
+            <Field
+              label="Supplier payment link (optional)"
+              error={errors.paymentLink}
+              hint="The supplier's own online payment link, if they gave you one."
+            >
+              <input
+                type="url"
+                maxLength={500}
+                placeholder="https://…"
+                value={supplierForm.paymentLink || ''}
+                onChange={(e) => setSupplierForm({ ...supplierForm, paymentLink: e.target.value })}
+              />
+            </Field>
+            <Field label="UPI / bank details note (optional)" error={errors.payoutNote}>
+              <input
+                type="text"
+                maxLength={200}
+                placeholder="e.g. UPI ID or bank account note"
+                value={supplierForm.payoutNote || ''}
+                onChange={(e) => setSupplierForm({ ...supplierForm, payoutNote: e.target.value })}
+              />
+            </Field>
             <FormActions
               saving={saving}
               onCancel={() => setSupplierForm(null)}
@@ -615,6 +647,33 @@ export default function Purchases({ state, showToast }) {
               You can pay part of the balance now — enter any amount up to the
               payable amount, and the rest stays payable for later.
             </p>
+            {payForm.supplier.paymentLink ? (
+              <div className="form-note">
+                <a
+                  className="btn btn-primary"
+                  href={payForm.supplier.paymentLink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Pay Online
+                </a>
+                <p className="list-sub">
+                  Pay on the supplier's page, then come back and Record Payment
+                  here so the books update.
+                  {payForm.supplier.payoutNote
+                    ? ` Supplier details: ${payForm.supplier.payoutNote}`
+                    : ''}
+                </p>
+              </div>
+            ) : (
+              <p className="form-note">
+                Online payment needs the supplier's payment link — add it in
+                the supplier details (Edit Supplier).
+                {payForm.supplier.payoutNote
+                  ? ` Supplier details: ${payForm.supplier.payoutNote}`
+                  : ''}
+              </p>
+            )}
             <Field label="Date" error={errors.date}>
               <input
                 type="date"

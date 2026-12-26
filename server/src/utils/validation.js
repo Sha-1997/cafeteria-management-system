@@ -152,6 +152,32 @@ export function validateNote(raw) {
   return null;
 }
 
+// A supplier's own online payment link (their Stripe/Razorpay/bank link).
+// Optional; when given it must be a real https URL — we open it in a new
+// tab from the Pay Supplier screen, so http/javascript: etc. are refused.
+export function validatePaymentLink(raw) {
+  const value = String(raw ?? '').trim();
+  if (!value) return null;
+  if (value.length > 500) return 'Payment link must be 500 characters or less.';
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    return 'Please enter a valid payment link (starting with https://).';
+  }
+  if (url.protocol !== 'https:' || !url.hostname.includes('.')) {
+    return 'Payment link must be a valid https:// link.';
+  }
+  return null;
+}
+
+export function validatePayoutNote(raw) {
+  if (String(raw ?? '').trim().length > 200) {
+    return 'UPI / bank details note must be 200 characters or less.';
+  }
+  return null;
+}
+
 export function validatePaidTo(raw) {
   const value = String(raw ?? '').trim();
   if (value.length > 80) return 'Paid to must be 80 characters or less.';

@@ -432,6 +432,10 @@ export default function Credit({ state, showToast }) {
               <p className="form-note">
                 Outstanding balance:{' '}
                 <strong>{formatMoney(customerBalance(entryForm.customer.id, state), currency)}</strong>
+                <br />
+                For money already received (cash/card machine/bank). Online
+                link payments are recorded automatically — do not enter them
+                here again.
               </p>
             )}
             <Field label="Date" error={errors.date}>
@@ -487,8 +491,9 @@ export default function Credit({ state, showToast }) {
               Outstanding balance:{' '}
               <strong>{formatMoney(customerBalance(linkForm.customer.id, state), currency)}</strong>
               <br />
-              Send a secure card/UPI payment link. The full balance is filled in —
-              change it to collect a smaller part amount now.
+              Customer pays online; payment is recorded automatically when it
+              succeeds. The full balance is filled in — change it to collect a
+              smaller part amount now.
             </p>
             <Field label={`Amount (${currency})`} error={errors.amount}>
               <input

@@ -34,6 +34,7 @@ export const mapExpense = (r) => ({
 
 export const mapSupplier = (r) => ({
   id: r.id, name: r.name, phone: r.phone,
+  paymentLink: r.payment_link || '', payoutNote: r.payout_note || '',
   createdAt: stamp(r.created_at), updatedAt: stamp(r.updated_at),
 });
 

@@ -81,11 +81,12 @@ export function ConfirmDialog({ title, message, confirmLabel = 'Delete', onConfi
   );
 }
 
-export function Field({ label, error, children }) {
+export function Field({ label, error, hint, children }) {
   return (
     <label className="field">
       <span className="field-label">{label}</span>
       {children}
+      {hint && !error ? <span className="field-hint">{hint}</span> : null}
       {error ? <span className="field-error">{error}</span> : null}
     </label>
   );

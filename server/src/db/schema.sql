@@ -80,10 +80,16 @@ CREATE TABLE IF NOT EXISTS expenses (
   KEY idx_expenses_date (expense_date)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- payment_link = the supplier's OWN online payment link (their
+-- Stripe/Razorpay/bank link), if they gave one. The owner pays on the
+-- supplier's page, then records the payment here. payout_note = free
+-- text for the supplier's UPI ID / bank details.
 CREATE TABLE IF NOT EXISTS suppliers (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   name VARCHAR(60) NOT NULL,
   phone VARCHAR(20) NOT NULL DEFAULT '',
+  payment_link VARCHAR(500) NOT NULL DEFAULT '',
+  payout_note VARCHAR(200) NOT NULL DEFAULT '',
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (id),

@@ -161,5 +161,8 @@ lists a customer's recent links; they are also included in
 `/api/state` as `paymentLinks`.
 
 Supplier payments are deliberately not gateway payouts (they need
-supplier bank/KYC payout rails); they remain recorded payments in
-Purchases, partial amounts included.
+supplier bank/KYC payout rails, and a business cannot charge its own
+card through its own gateway account to pay a supplier). Instead a
+supplier can carry their own `payment_link` (plus a `payout_note` for
+UPI/bank details): the client opens that link for online payment,
+then the payment is recorded in Purchases, partial amounts included.

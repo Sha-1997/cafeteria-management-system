@@ -295,6 +295,29 @@ export function validatePhone(raw) {
   return null;
 }
 
+export function validatePaymentLink(raw) {
+  const value = String(raw ?? '').trim();
+  if (!value) return null;
+  if (value.length > 500) return 'Payment link must be 500 characters or less.';
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    return 'Please enter a valid payment link (starting with https://).';
+  }
+  if (url.protocol !== 'https:' || !url.hostname.includes('.')) {
+    return 'Payment link must be a valid https:// link.';
+  }
+  return null;
+}
+
+export function validatePayoutNote(raw) {
+  if (String(raw ?? '').trim().length > 200) {
+    return 'UPI / bank details note must be 200 characters or less.';
+  }
+  return null;
+}
+
 export function validateNote(raw) {
   const note = String(raw ?? '').trim();
   if (note.length > 200) return 'Note must be 200 characters or less.';

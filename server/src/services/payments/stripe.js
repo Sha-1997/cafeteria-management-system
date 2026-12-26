@@ -30,9 +30,11 @@ export async function createStripeLink(
     customerId: String(customer.id),
     paymentLinkId: String(paymentLinkId),
   };
+  // No payment_method_types: current Stripe API rejects it on Checkout
+  // Sessions. Enabled payment methods (card, Apple Pay, ...) are managed
+  // in the Stripe Dashboard settings (automatic payment methods).
   const session = await stripeClient.checkout.sessions.create({
     mode: 'payment',
-    payment_method_types: ['card'],
     line_items: [
       {
         quantity: 1,

@@ -28,6 +28,26 @@ for (const statement of statements) {
   if (sql) await pool.query(sql);
 }
 
+// Columns added after the first release: add them to databases that
+// already have the suppliers table (CREATE TABLE IF NOT EXISTS above
+// only covers brand-new databases). Safe to run repeatedly.
+const supplierColumns = [
+  ['payment_link', "VARCHAR(500) NOT NULL DEFAULT ''"],
+  ['payout_note', "VARCHAR(200) NOT NULL DEFAULT ''"],
+];
+for (const [column, definition] of supplierColumns) {
+  const [rows] = await pool.query(
+    `SELECT COUNT(*) AS found FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'suppliers'
+       AND COLUMN_NAME = ?`,
+    [column],
+  );
+  if (rows[0].found === 0) {
+    await pool.query(`ALTER TABLE suppliers ADD COLUMN ${column} ${definition}`);
+    console.log(`Added suppliers.${column} column.`);
+  }
+}
+
 await pool.query(
   `INSERT INTO settings (id, cafeteria_name, currency) VALUES (1, 'My Cafeteria', 'AED')
    ON DUPLICATE KEY UPDATE id = id`,

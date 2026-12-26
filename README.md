@@ -163,6 +163,8 @@ gateway confirms it by webhook.
 
 - Currency **AED** → **Stripe** (cards, Apple Pay). Get test keys at
   https://dashboard.stripe.com (Developers → API keys, `sk_test_...`).
+  Which payment methods customers see is managed in the Stripe
+  Dashboard payment-method settings, not in this code.
 - Currency **INR** → **Razorpay** (UPI, cards). Get test keys at
   https://dashboard.razorpay.com (Settings → API Keys, Test Mode,
   `rzp_test_...`).
@@ -178,7 +180,13 @@ gateway confirms it by webhook.
 - Without keys, online payments are simply off and manual payment
   recording works as before. Settings → Online Payments shows the
   current setup status.
-- Paying **suppliers** stays a recorded payment (cash/card/bank in
-  Purchases, partial amounts allowed): sending money out needs
-  supplier bank details and payout/KYC rails, which is a different
-  product from collecting customer payments.
+- Paying **suppliers** online works through the supplier's own payment
+  link: a business cannot charge its own card through its own
+  Stripe/Razorpay account to pay a supplier, and direct payouts need
+  payout/KYC rails. So save the supplier's payment link (and UPI/bank
+  note) in their supplier details; **Pay Supplier → Pay Online** opens
+  that link, you pay on the supplier's page, then **Record Payment**
+  (partial amounts allowed) updates the books. Customer payment links
+  above are the opposite direction — money coming in, recorded
+  automatically by webhook, so never enter those again under
+  Receive Payment.
