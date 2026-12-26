@@ -58,14 +58,10 @@ export default function Purchases({ state, showToast }) {
   const { currency } = state.settings;
   const [supplierForm, setSupplierForm] = useState(null);
   const [purchaseForm, setPurchaseForm] = useState(null);
-  const [payForm, setPayForm] = useState(null); // {supplier, purchaseId, date, amount, paymentMethod, invoiceLink, note}
-  // Paid-by choices in the Pay Supplier popup. Cash / Card Machine /
-  // Bank Transfer are recorded after paying outside the software.
-  // Supplier Payment Link opens the supplier's own link (saved common
-  // link, or a per-invoice link pasted here) — we cannot generate it,
-  // and their system cannot update our books, so Record Payment after
-  // a successful payment is the correct manual step.
-  const PAY_METHODS = ['Cash', 'Card Machine', 'Bank Transfer', 'Supplier Payment Link'];
+  const [payForm, setPayForm] = useState(null); // {supplier, purchaseId, date, amount, paymentMethod, note}
+  // Simple Pay Supplier flow: select how it was paid, enter the amount,
+  // save. The payment itself happens outside the software.
+  const PAY_METHODS = ['Cash', 'Card Machine', 'Bank Transfer', 'Online'];
   const [errors, setErrors] = useState({});
   const [expandedId, setExpandedId] = useState(null);
   const [confirm, setConfirm] = useState(null);
@@ -188,7 +184,6 @@ export default function Purchases({ state, showToast }) {
       date: todayISO(),
       amount: String(purchaseRemaining(unpaid[0].id, state)),
       paymentMethod: 'Cash',
-      invoiceLink: '',
       note: '',
     });
   }
@@ -206,7 +201,6 @@ export default function Purchases({ state, showToast }) {
       paymentMethod: PAY_METHODS.includes(payForm.paymentMethod)
         ? null
         : 'Please select how the money was paid.',
-      invoiceLink: payForm.invoiceLink ? validatePaymentLink(payForm.invoiceLink) : null,
       note: validateNote(payForm.note),
     };
     setErrors(nextErrors);
@@ -214,7 +208,7 @@ export default function Purchases({ state, showToast }) {
     const storedMethod =
       payForm.paymentMethod === 'Card Machine'
         ? 'Card'
-        : payForm.paymentMethod === 'Supplier Payment Link'
+        : payForm.paymentMethod === 'Online'
           ? 'UPI / Online'
           : payForm.paymentMethod;
     run(
@@ -680,52 +674,6 @@ export default function Purchases({ state, showToast }) {
                 ))}
               </select>
             </Field>
-            {payForm.paymentMethod === 'Supplier Payment Link' && (
-              <>
-                <Field label="Supplier payment link (this invoice)" error={errors.invoiceLink}>
-                  <input
-                    type="url"
-                    placeholder={
-                      payForm.supplier.paymentLink
-                        ? 'Leave empty to use the saved supplier link'
-                        : 'Paste the link the supplier sent for this invoice'
-                    }
-                    value={payForm.invoiceLink}
-                    onChange={(e) => setPayForm({ ...payForm, invoiceLink: e.target.value })}
-                  />
-                </Field>
-                {(payForm.invoiceLink || payForm.supplier.paymentLink) && (
-                  <div className="form-note">
-                    <a
-                      className="btn btn-primary"
-                      href={payForm.invoiceLink || payForm.supplier.paymentLink}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      Pay Online
-                    </a>
-                    <p className="list-sub">
-                      Pay on the supplier's page, then come back and Record
-                      Payment here so the books update.
-                    </p>
-                  </div>
-                )}
-                {!payForm.invoiceLink && !payForm.supplier.paymentLink && (
-                  <p className="form-note">
-                    Paste the payment link the supplier sent for this
-                    invoice, or save their common link in Edit Supplier.
-                  </p>
-                )}
-              </>
-            )}
-            {payForm.paymentMethod === 'Bank Transfer' && payForm.supplier.payoutNote && (
-              <p className="form-note">Supplier bank details: {payForm.supplier.payoutNote}</p>
-            )}
-            {payForm.paymentMethod === 'Card Machine' && (
-              <p className="form-note">
-                Record only after the card machine shows payment successful.
-              </p>
-            )}
             <Field label="Date" error={errors.date}>
               <input
                 type="date"
