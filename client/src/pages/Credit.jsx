@@ -220,9 +220,13 @@ export default function Credit({ state, showToast }) {
                           customer.balance > 0
                             ? `${customer.name} still owes ${formatMoney(customer.balance, currency)}. Deleting will also remove their full credit history. This cannot be undone.`
                             : `Delete ${customer.name} and their full credit history? This cannot be undone.`,
-                        action: () => {
-                          deleteCustomer(customer.id);
-                          showToast('Customer deleted.');
+                        action: async () => {
+                          try {
+                            await deleteCustomer(customer.id);
+                            showToast('Customer deleted.');
+                          } catch (err) {
+                            showToast(err.message, 'error');
+                          }
                         },
                       })
                     }
@@ -260,9 +264,9 @@ export default function Credit({ state, showToast }) {
                                 setConfirm({
                                   title: 'Delete entry?',
                                   message: `Delete this ${entry.type === 'credit' ? 'credit' : 'payment'} entry of ${formatMoney(entry.amount, currency)}? This cannot be undone.`,
-                                  action: () => {
+                                  action: async () => {
                                     try {
-                                      deleteCreditEntry(entry.id);
+                                      await deleteCreditEntry(entry.id);
                                       showToast('Entry deleted.');
                                     } catch (err) {
                                       showToast(err.message, 'error');

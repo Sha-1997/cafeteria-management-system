@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { getState, lowStockItems, subscribe } from './store.js';
+import {
+  fetchSession, getState, loadState, logout, lowStockItems, subscribe,
+} from './store.js';
 import { formatLongDate } from './utils.js';
 import { Icon } from './components/ui.jsx';
 import Dashboard from './pages/Dashboard.jsx';
@@ -11,6 +13,7 @@ import Inventory from './pages/Inventory.jsx';
 import Ledger from './pages/Ledger.jsx';
 import Reports from './pages/Reports.jsx';
 import Settings from './pages/Settings.jsx';
+import Login from './pages/Login.jsx';
 
 const PAGES = [
   { id: 'dashboard', label: 'Dashboard', icon: 'dashboard' },
@@ -33,9 +36,45 @@ export default function App() {
   const [state, setState] = useState(getState);
   const [toast, setToast] = useState(null);
   const [moreOpen, setMoreOpen] = useState(false);
+  // Auth: 'loading' until the session check answers, then user or null.
+  const [authLoading, setAuthLoading] = useState(true);
+  const [user, setUser] = useState(null);
+  const [needsSetup, setNeedsSetup] = useState(false);
+  const [serverError, setServerError] = useState(null);
   const toastTimer = useRef(null);
 
   useEffect(() => subscribe(setState), []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const session = await fetchSession();
+        if (cancelled) return;
+        setNeedsSetup(session.needsSetup);
+        if (session.user) {
+          await loadState();
+          if (!cancelled) setUser(session.user);
+        }
+      } catch (err) {
+        if (!cancelled) setServerError(err.message);
+      } finally {
+        if (!cancelled) setAuthLoading(false);
+      }
+    })();
+    const onUnauthorized = () => setUser(null);
+    window.addEventListener('cafeteria:unauthorized', onUnauthorized);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('cafeteria:unauthorized', onUnauthorized);
+    };
+  }, []);
+
+  async function handleLogout() {
+    await logout();
+    setUser(null);
+    setPage('dashboard');
+  }
 
   const showToast = useCallback((message, type = 'success') => {
     clearTimeout(toastTimer.current);
@@ -49,7 +88,7 @@ export default function App() {
     window.scrollTo({ top: 0 });
   }, []);
 
-  const pageProps = { state, showToast, goTo };
+  const pageProps = { state, showToast, goTo, user };
   const currentPage = PAGES.find((p) => p.id === page) || PAGES[0];
   const lowStockCount = lowStockItems(state).length;
   const moreActive = MOBILE_MORE.some((p) => p.id === page);
@@ -74,8 +113,51 @@ export default function App() {
     </button>
   );
 
+  if (authLoading) {
+    return (
+      <div className="login-wrap">
+        <p className="login-subtitle">Loading…</p>
+      </div>
+    );
+  }
+
+  if (serverError && !user) {
+    return (
+      <div className="login-wrap">
+        <div className="login-card card">
+          <h1 className="login-title">Cafeteria Management</h1>
+          <p className="login-error" role="alert">{serverError}</p>
+          <p className="login-hint">
+            Start the backend first: in the server folder run npm run dev,
+            then refresh this page.
+          </p>
+          <button
+            type="button"
+            className="btn btn-primary login-btn"
+            onClick={() => window.location.reload()}
+          >
+            Try Again
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <Login
+        needsSetup={needsSetup}
+        onLoggedIn={(loggedInUser) => {
+          setNeedsSetup(false);
+          setServerError(null);
+          setUser(loggedInUser);
+        }}
+      />
+    );
+  }
+
   return (
-    <div className="app">
+    <div className={user.role === 'owner' ? 'app' : 'app role-cashier'}>
       <aside className="sidebar">
         <div className="brand">
           <div className="brand-mark" aria-hidden="true">
@@ -89,7 +171,13 @@ export default function App() {
         <nav className="side-nav" aria-label="Main">
           {PAGES.map((p) => navButton(p, 'nav-item', 'nav-active'))}
         </nav>
-        <p className="sidebar-foot">Sales · Credit · Expenses · Stock</p>
+        <div className="sidebar-user">
+          <p className="sidebar-user-name">{user.name}</p>
+          <p className="sidebar-user-role">{user.role === 'owner' ? 'Owner' : 'Cashier'}</p>
+          <button type="button" className="btn btn-small sidebar-logout" onClick={handleLogout}>
+            Log Out
+          </button>
+        </div>
       </aside>
 
       <div className="content">
@@ -118,6 +206,9 @@ export default function App() {
               </button>
             )}
             <p className="header-date">{formatLongDate()}</p>
+            <button type="button" className="btn btn-small btn-ghost header-logout" onClick={handleLogout}>
+              Log Out
+            </button>
           </div>
         </header>
 

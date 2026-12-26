@@ -41,8 +41,11 @@ plain CSS, and state-based page switching.
   sales-by-payment-method breakdowns; payment-method money-in/out
   totals; top credit customers; chart over time; **Export Summary
   CSV**, **Export Ledger CSV**, and **Print Report**.
-- **Settings** — cafeteria name, currency (AED/INR), sample data,
-  clear all data.
+- **Login** — owner/cashier accounts; first run creates the owner.
+  Cashiers can add sales, credit and expenses and view everything,
+  but cannot delete records or change settings (enforced on the server).
+- **Settings** — cafeteria name, currency (AED/INR), user management
+  (owner creates cashier/owner accounts), sample data, clear all data.
 
 Every list has search and an empty state; the layout is a sidebar +
 top header on desktop and a bottom navigation (with a "More" sheet
@@ -72,29 +75,33 @@ Balances can never go negative: a customer payment cannot exceed
 their balance, and a supplier payment cannot exceed what is still
 payable on that purchase.
 
-## Run it on your Windows laptop
+## Run it (backend first, then client)
 
-You need [Node.js](https://nodejs.org) installed (LTS version).
+The client talks to the Node.js + MySQL backend in `../server`.
+Follow the full setup in the root `README.md` (install MySQL, create
+the database, configure `server/.env`, `npm run migrate`). Then:
 
-1. Unzip / copy this `client` folder to your laptop.
-2. Open the folder, then open a terminal inside it:
-   - In File Explorer, open the `client` folder, click the address bar,
-     type `cmd` and press Enter. (Or right-click → "Open in Terminal".)
-3. Install dependencies (first time only):
+1. Start the backend (leave it running):
 
    ```
-   npm install
-   ```
-
-4. Start the app:
-
-   ```
+   cd server
    npm run dev
    ```
 
-5. Open your browser at **http://localhost:5173**
+2. In a second terminal, start the client:
 
-To stop the app, press `Ctrl + C` in the terminal.
+   ```
+   cd client
+   npm install
+   npm run dev
+   ```
+
+3. Open **http://localhost:5173** — first run asks you to create the
+   owner account; after that it is a normal login page.
+
+The API address defaults to `http://localhost:5000/api`. To use a
+different one, copy `client/.env.example` to `client/.env` and set
+`VITE_API_URL`.
 
 Other commands:
 
@@ -103,22 +110,16 @@ npm run build     # production build into the dist/ folder
 npm run preview   # preview the production build locally
 ```
 
-## How data works right now
+## How data works
 
-- Data is saved in your browser's **localStorage** (key
-  `cafeteria-management-v1`, schema version 2), so it stays after
-  closing the tab — but only in that one browser on that one device.
-- Data saved by the earlier version is **migrated automatically**:
-  existing sales/expenses/payments are kept (assumed Cash, the only
-  option before) and the new modules start empty.
-- On first run, **sample data** (about five weeks of trading) is
-  loaded so you can explore. Remove it any time from **Settings →
-  Clear All Data**, or reload it from **Settings → Load Sample Data**.
-- All forms are validated in the UI *and* again in the data layer
-  (amounts, dates, names, phone, categories, payment methods, stock
-  quantities), payments are capped at balances, stock cannot go below
-  zero, every delete asks for confirmation, and duplicate submits are
-  blocked. Records carry created/updated timestamps.
+- Data lives in **MySQL on the server** — the same data on every
+  device that logs in. Nothing is stored in the browser any more
+  (the login session is an httpOnly cookie the page cannot read).
+- Sample data can be loaded/cleared by the owner from **Settings**,
+  or seeded once from the server with `npm run seed`.
+- Forms are validated in the UI, and **again on the server**, along
+  with balance caps and role checks — so invalid data cannot be
+  saved even by calling the API directly.
 
 ## Project structure
 
@@ -129,10 +130,9 @@ client/
 ├── vite.config.js          Vite configuration
 └── src/
     ├── main.jsx            App entry point
-    ├── App.jsx             Layout: sidebar, top header, mobile bottom nav + More
+    ├── App.jsx             Auth gate + layout: sidebar, header, bottom nav
     ├── index.css           All styles (responsive + print)
-    ├── store.js            Data layer — the ONLY file that touches storage;
-    │                       accounting formulas, migration, validation
+    ├── store.js            Data layer — API calls + accounting formulas
     ├── utils.js            Formatting, periods, validation rules
     ├── components/
     │   └── ui.jsx          Modal, confirm dialog, period selector, search,
@@ -146,15 +146,11 @@ client/
         ├── Inventory.jsx   Stock items, add/use stock, low-stock alerts
         ├── Ledger.jsx      All transactions with running cash balance
         ├── Reports.jsx     Period reports, CSV export, print
-        └── Settings.jsx    Cafeteria name, currency, clear/sample data
+        ├── Login.jsx       Login / first-run owner registration
+        └── Settings.jsx    Cafeteria, users, clear/sample data
 ```
 
-## Next step: backend
+## Backend
 
-The backend (Node.js + MySQL) comes next. The pages never touch
-localStorage directly — they only call the functions in `src/store.js`
-(`addSale`, `addCustomer`, `addPurchase`, `adjustStock`, …). When the
-API is ready, the internals of those functions will be replaced with
-API calls and the UI will stay the same. That is also when
-login/authentication, user roles and multi-device access will be
-added — they are deliberately not in the client-only phase.
+See `../server/README.md` for the API, database schema, security
+measures and deployment notes.

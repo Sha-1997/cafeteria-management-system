@@ -335,9 +335,13 @@ export default function Purchases({ state, showToast }) {
                           supplier.balance > 0
                             ? `You still owe ${supplier.name} ${formatMoney(supplier.balance, currency)}. Deleting will also remove all their purchases and payments. This cannot be undone.`
                             : `Delete ${supplier.name} and all their purchases and payments? This cannot be undone.`,
-                        action: () => {
-                          deleteSupplier(supplier.id);
-                          showToast('Supplier deleted.');
+                        action: async () => {
+                          try {
+                            await deleteSupplier(supplier.id);
+                            showToast('Supplier deleted.');
+                          } catch (err) {
+                            showToast(err.message, 'error');
+                          }
                         },
                       })
                     }
@@ -374,9 +378,13 @@ export default function Purchases({ state, showToast }) {
                                   setConfirm({
                                     title: 'Delete payment?',
                                     message: `Delete this supplier payment of ${formatMoney(row.amount, currency)}? The amount will become payable again.`,
-                                    action: () => {
-                                      deleteSupplierPayment(row.record.id);
-                                      showToast('Payment deleted.');
+                                    action: async () => {
+                                      try {
+                                        await deleteSupplierPayment(row.record.id);
+                                        showToast('Payment deleted.');
+                                      } catch (err) {
+                                        showToast(err.message, 'error');
+                                      }
                                     },
                                   })
                                 }
@@ -448,9 +456,9 @@ export default function Purchases({ state, showToast }) {
                       setConfirm({
                         title: 'Delete purchase?',
                         message: `Delete the purchase “${purchase.item}” of ${formatMoney(purchase.amount, currency)}? This cannot be undone.`,
-                        action: () => {
+                        action: async () => {
                           try {
-                            deletePurchase(purchase.id);
+                            await deletePurchase(purchase.id);
                             showToast('Purchase deleted.');
                           } catch (err) {
                             showToast(err.message, 'error');

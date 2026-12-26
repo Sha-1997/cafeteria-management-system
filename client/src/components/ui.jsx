@@ -296,12 +296,12 @@ export function useSaving(showToast) {
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
 
-  function run(action, successMessage, close) {
+  async function run(action, successMessage, close) {
     if (savingRef.current) return;
     savingRef.current = true;
     setSaving(true);
     try {
-      action();
+      await action();
       if (successMessage) showToast(successMessage);
       if (close) close();
     } catch (err) {

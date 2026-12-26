@@ -1,24 +1,37 @@
-import { useState } from 'react';
-import { clearAllData, loadSampleData, updateSettings } from '../store.js';
+import { useEffect, useState } from 'react';
+import {
+  clearAllData, createUser, listUsers, loadSampleData, updateSettings,
+} from '../store.js';
 import { CURRENCIES, validateCafeteriaName } from '../utils.js';
 import { ConfirmDialog, Field, PageHead, useSaving } from '../components/ui.jsx';
 
-export default function Settings({ state, showToast }) {
+export default function Settings({ state, showToast, user }) {
+  const isOwner = user?.role === 'owner';
   const [name, setName] = useState(state.settings.cafeteriaName);
   const [currency, setCurrency] = useState(state.settings.currency);
   const [nameError, setNameError] = useState(null);
   const [confirm, setConfirm] = useState(null); // 'clear' | 'sample'
   const { saving, run } = useSaving(showToast);
 
+  const [users, setUsers] = useState([]);
+  const [userForm, setUserForm] = useState({ name: '', email: '', password: '', role: 'cashier' });
+
+  useEffect(() => {
+    setName(state.settings.cafeteriaName);
+    setCurrency(state.settings.currency);
+  }, [state.settings.cafeteriaName, state.settings.currency]);
+
+  useEffect(() => {
+    if (!isOwner) return;
+    listUsers()
+      .then(setUsers)
+      .catch((err) => showToast(err.message, 'error'));
+  }, [isOwner, showToast]);
+
   const recordCount =
-    state.sales.length +
-    state.customers.length +
-    state.creditEntries.length +
-    state.expenses.length +
-    state.suppliers.length +
-    state.purchases.length +
-    state.supplierPayments.length +
-    state.inventoryItems.length +
+    state.sales.length + state.customers.length + state.creditEntries.length +
+    state.expenses.length + state.suppliers.length + state.purchases.length +
+    state.supplierPayments.length + state.inventoryItems.length +
     state.stockAdjustments.length;
 
   function handleSave(e) {
@@ -37,23 +50,29 @@ export default function Settings({ state, showToast }) {
     }
   }
 
+  function handleAddUser(e) {
+    e.preventDefault();
+    run(async () => {
+      const created = await createUser(userForm);
+      setUsers((current) => [...current, created]);
+      setUserForm({ name: '', email: '', password: '', role: 'cashier' });
+    }, 'User account created.');
+  }
+
   return (
     <>
-      <PageHead title="Settings" subtitle="Cafeteria details and data" />
+      <PageHead title="Settings" subtitle="Cafeteria details, users and data" />
 
       <section className="card settings-card">
         <h2>Cafeteria</h2>
         <form onSubmit={handleSave} noValidate>
           <Field label="Cafeteria name" error={nameError}>
-            <input
-              type="text"
-              maxLength={60}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
+            <input type="text" maxLength={60} value={name} disabled={!isOwner}
+              onChange={(e) => setName(e.target.value)} />
           </Field>
           <Field label="Currency">
-            <select value={currency} onChange={(e) => setCurrency(e.target.value)}>
+            <select value={currency} disabled={!isOwner}
+              onChange={(e) => setCurrency(e.target.value)}>
               {CURRENCIES.map((c) => (
                 <option key={c} value={c}>
                   {c === 'AED' ? 'AED — UAE Dirham' : 'INR — Indian Rupee'}
@@ -61,40 +80,96 @@ export default function Settings({ state, showToast }) {
               ))}
             </select>
           </Field>
-          <div className="form-actions form-actions-left">
-            <button type="submit" className="btn btn-primary" disabled={saving}>
-              {saving ? 'Saving…' : 'Save Settings'}
-            </button>
-          </div>
+          {isOwner ? (
+            <div className="form-actions form-actions-left">
+              <button type="submit" className="btn btn-primary" disabled={saving}>
+                {saving ? 'Saving…' : 'Save Settings'}
+              </button>
+            </div>
+          ) : (
+            <p className="settings-text">Only the owner can change these settings.</p>
+          )}
         </form>
       </section>
+
+      {isOwner && (
+        <section className="card settings-card">
+          <h2>Users</h2>
+          <p className="settings-text">
+            Owners can do everything. Cashiers can add sales, credit and expenses and
+            view reports, but cannot delete records or change settings.
+          </p>
+          <ul className="simple-list">
+            {users.map((u) => (
+              <li key={u.id}>
+                <div>
+                  <p className="list-main">{u.name}</p>
+                  <p className="list-sub">{u.email}</p>
+                </div>
+                <span className="method-badge">{u.role === 'owner' ? 'Owner' : 'Cashier'}</span>
+              </li>
+            ))}
+          </ul>
+
+          <h3 className="settings-subhead">Add a user</h3>
+          <form onSubmit={handleAddUser} noValidate>
+            <Field label="Name">
+              <input type="text" maxLength={60} value={userForm.name} required
+                onChange={(e) => setUserForm({ ...userForm, name: e.target.value })} />
+            </Field>
+            <Field label="Email">
+              <input type="email" maxLength={190} value={userForm.email} required
+                onChange={(e) => setUserForm({ ...userForm, email: e.target.value })} />
+            </Field>
+            <Field label="Password (at least 8 characters)">
+              <input type="password" autoComplete="new-password" maxLength={100}
+                value={userForm.password} required
+                onChange={(e) => setUserForm({ ...userForm, password: e.target.value })} />
+            </Field>
+            <Field label="Role">
+              <select value={userForm.role}
+                onChange={(e) => setUserForm({ ...userForm, role: e.target.value })}>
+                <option value="cashier">Cashier</option>
+                <option value="owner">Owner</option>
+              </select>
+            </Field>
+            <div className="form-actions form-actions-left">
+              <button type="submit" className="btn btn-primary" disabled={saving}>
+                {saving ? 'Saving…' : 'Create User'}
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
 
       <section className="card settings-card">
         <h2>Data</h2>
         <p className="settings-text">
           {recordCount === 0
             ? 'There is no data saved yet.'
-            : `${recordCount} record${recordCount === 1 ? '' : 's'} saved on this device ` +
+            : `${recordCount} record${recordCount === 1 ? '' : 's'} saved in the database ` +
               `(${state.sales.length} sales, ${state.expenses.length} expenses, ` +
               `${state.customers.length} credit customers, ${state.suppliers.length} suppliers, ` +
               `${state.purchases.length} purchases, ${state.inventoryItems.length} stock items).`}{' '}
-          Data is stored in this browser only for now; it will move to the server when the
-          backend is ready. Reports can be exported as CSV from the Reports page.
+          Data is stored in MySQL on the server, so it is the same on every device that
+          logs in. Reports can be exported as CSV from the Reports page.
         </p>
-        <div className="settings-actions">
-          <button type="button" className="btn btn-ghost" onClick={() => setConfirm('sample')}>
-            Load Sample Data
-          </button>
-          <button type="button" className="btn btn-danger-outline" onClick={() => setConfirm('clear')}>
-            Clear All Data
-          </button>
-        </div>
+        {isOwner && (
+          <div className="settings-actions">
+            <button type="button" className="btn btn-ghost" onClick={() => setConfirm('sample')}>
+              Load Sample Data
+            </button>
+            <button type="button" className="btn btn-danger-outline" onClick={() => setConfirm('clear')}>
+              Clear All Data
+            </button>
+          </div>
+        )}
       </section>
 
       {confirm === 'clear' && (
         <ConfirmDialog
           title="Clear all data?"
-          message="This permanently deletes all sales, customers, credit entries, expenses, suppliers, purchases, payments and stock items on this device. Your cafeteria name and currency settings are kept. This cannot be undone."
+          message="This permanently deletes all sales, customers, credit entries, expenses, suppliers, purchases, payments and stock items from the database. Your cafeteria name, currency and user accounts are kept. This cannot be undone."
           confirmLabel="Clear All Data"
           onConfirm={handleConfirm}
           onCancel={() => setConfirm(null)}
@@ -103,7 +178,7 @@ export default function Settings({ state, showToast }) {
       {confirm === 'sample' && (
         <ConfirmDialog
           title="Load sample data?"
-          message="This replaces all current data with sample data, so you can explore the app. This cannot be undone."
+          message="This replaces all current data in the database with sample data, so you can explore the app. This cannot be undone."
           confirmLabel="Load Sample Data"
           onConfirm={handleConfirm}
           onCancel={() => setConfirm(null)}

@@ -237,9 +237,13 @@ export default function Inventory({ state, showToast }) {
                       setConfirm({
                         title: 'Delete stock item?',
                         message: `Delete ${item.name} and its full stock history? This cannot be undone.`,
-                        action: () => {
-                          deleteInventoryItem(item.id);
-                          showToast('Stock item deleted.');
+                        action: async () => {
+                          try {
+                            await deleteInventoryItem(item.id);
+                            showToast('Stock item deleted.');
+                          } catch (err) {
+                            showToast(err.message, 'error');
+                          }
                         },
                       })
                     }
@@ -274,9 +278,9 @@ export default function Inventory({ state, showToast }) {
                                 setConfirm({
                                   title: 'Remove this stock change?',
                                   message: 'The quantity will be reversed. This cannot be undone.',
-                                  action: () => {
+                                  action: async () => {
                                     try {
-                                      deleteStockAdjustment(adjustment.id);
+                                      await deleteStockAdjustment(adjustment.id);
                                       showToast('Stock change removed.');
                                     } catch (err) {
                                       showToast(err.message, 'error');

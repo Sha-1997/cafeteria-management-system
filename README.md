@@ -1,18 +1,23 @@
 # Cafeteria Management System
 
-A mini ERP for a cafeteria: daily sales, credit customers, expenses,
-purchases & suppliers, inventory, a cash ledger, and daily / weekly /
-monthly / yearly reports — with proper, reconciling accounting
-throughout.
+A full-stack mini ERP for a cafeteria: daily sales, credit customers,
+expenses, purchases & suppliers, inventory, a cash ledger, and
+daily / weekly / monthly / yearly reports — with proper, reconciling
+accounting, login with owner/cashier roles, and a MySQL database so
+the same data is available on every device.
 
-## Features (client)
+- **Client** — React (Vite), in `client/`
+- **Server** — Node.js + Express + MySQL (raw parameterized SQL, no
+  ORM), in `server/`
+
+## Features
 
 - **Dashboard** — Today / Week / Month / Year / All Time / Custom
   periods, stat cards, sales-vs-expenses chart, credit customers,
   expense details by category, recent transactions, low-stock alerts
-- **Sales, Credit, Expenses** — full add/edit/delete with payment
-  methods (Cash / Card / Bank Transfer / UPI-Online), period and
-  search filters; customer payments capped at their balance
+- **Sales, Credit, Expenses** — add/edit/delete with payment methods
+  (Cash / Card / Bank Transfer / UPI-Online), period and search
+  filters; customer payments capped at their balance
 - **Purchases & Suppliers** — purchase entries with paid/unpaid
   status, supplier payable balances, payments against specific
   purchases
@@ -22,30 +27,124 @@ throughout.
 - **Reports** — Daily / Weekly / Monthly / Yearly / Custom summaries,
   category and payment-method breakdowns, top credit customers,
   CSV export (summary + ledger) and print
+- **Login & roles** — owner (everything) and cashier (add + view,
+  cannot delete or change settings), enforced on the server
+- **Settings** — cafeteria name, currency (AED/INR), user management,
+  sample data, clear all data
 
-Accounting is defined once and used everywhere (see
-`client/README.md`): Cash in Hand = (Sales + Credit collected) −
-(Expenses + Paid to suppliers), and the ledger always ties out with
-the reports.
+## Accounting
 
-## Structure
+Defined once and used everywhere, so all figures reconcile:
+Cash in Hand = (Sales + Credit collected) − (Expenses + Paid to
+suppliers). Credit given is **not** counted as a sale (no
+double-counting), the ledger's final balance always equals Cash in
+Hand, and balances can never go negative. Full definitions are in
+`client/README.md`.
 
-- `client/` — React (Vite) frontend. **Current phase: client side
-  complete.**
-- `server/` — Node.js + MySQL backend. Coming next (login/roles and
-  multi-device data arrive with it).
+## Setup on a Windows laptop (step by step)
 
-## Run the client
+You need [Node.js](https://nodejs.org) (LTS) and MySQL.
 
-```bash
+### 1. Install MySQL
+
+Either option works:
+
+- **XAMPP** (easiest): install from https://www.apachefriends.org,
+  open the XAMPP Control Panel and **Start** MySQL.
+- **MySQL Installer**: install "MySQL Server" from
+  https://dev.mysql.com/downloads/installer/ and remember the root
+  password you set.
+
+### 2. Create the database
+
+Open a terminal and run (XAMPP users: the `mysql` command is in
+`C:\xampp\mysql\bin`, or use the "Shell" button in XAMPP):
+
+```
+mysql -u root -p
+```
+
+Enter your MySQL password (XAMPP default: just press Enter — no
+password), then:
+
+```sql
+CREATE DATABASE cafeteria_management;
+EXIT;
+```
+
+### 3. Configure the server
+
+In the `server` folder, copy `.env.example` to a new file named
+`.env` and fill in your values:
+
+```
+PORT=5000
+NODE_ENV=development
+CLIENT_ORIGIN=http://localhost:5173
+JWT_SECRET=<a long random secret, at least 32 characters>
+DB_HOST=localhost
+DB_PORT=3306
+DB_USER=root
+DB_PASSWORD=<your MySQL password, empty for XAMPP default>
+DB_NAME=cafeteria_management
+```
+
+Generate a secret with:
+
+```
+node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
+```
+
+⚠️ Never commit or share the real `.env` file — it contains your
+database password and login secret. It is already in `.gitignore`.
+
+### 4. Create tables (and optional sample data)
+
+```
+cd server
+npm install
+npm run migrate
+npm run seed        (optional — sample data, only if the books are empty)
+```
+
+### 5. Run the server
+
+```
+npm run dev
+```
+
+You should see: `Cafeteria Management API running at
+http://localhost:5000`. Leave this terminal open.
+
+### 6. Run the client (second terminal)
+
+```
 cd client
 npm install
 npm run dev
 ```
 
-Then open http://localhost:5173
+Open **http://localhost:5173**. The first time, it asks you to
+**create the owner account** (your name, email, password). After
+that, it is a normal login page. To add a cashier, log in as owner
+and go to **Settings → Users**.
 
-Data is currently stored in the browser (localStorage, schema v2 with
-automatic migration from v1) with sample data on first run, so the
-design and flows can be reviewed before the backend is connected.
-Sample data can be cleared from Settings.
+To stop either server, press `Ctrl + C` in its terminal.
+
+## Security summary
+
+bcrypt password hashing · JWT in an httpOnly cookie (SameSite=Lax,
+Secure in production) · first-run-only registration · owner/cashier
+roles enforced server-side · rate-limited login · helmet headers ·
+CORS locked to the client origin · parameterized SQL only ·
+server-side validation mirroring the client · balance checks inside
+database transactions · clean error messages (no stack traces) ·
+secrets only in `.env`. Details in `server/README.md`.
+
+## Structure
+
+```
+cafeteria-management-system/
+├── client/    React frontend (see client/README.md)
+└── server/    Express + MySQL API (see server/README.md)
+```

@@ -1,84 +1,39 @@
 // ---------------------------------------------------------------------------
-// Data store
+// Data store — connected to the Node.js + MySQL backend.
 //
-// PHASE 1 (now): everything is kept in the browser's localStorage so the
-// client can be run and tested on its own, with no server.
-//
-// PHASE 2 (backend): when the Node.js + MySQL API is built, replace the
-// internals of the functions in this file with API calls (fetch). The pages
-// only ever call these store functions — they never touch localStorage
-// directly — so the UI will not need to change when the backend arrives.
-//
-// Validation runs here as well as in the forms: invalid data is rejected
-// with a clean, user-facing Error message and is never saved.
+// The pages only ever call the functions in this file. Reads come from a
+// local copy of the server state (loaded once from GET /api/state and
+// refreshed after every change); writes go to the API, where validation,
+// balance checks and role checks are enforced again on the server.
 //
 // ACCOUNTING MODEL (one consistent set of definitions everywhere —
-// dashboard, ledger and reports all use the functions below, so every
-// figure reconciles with every other figure):
+// dashboard, ledger and reports all use the derived functions below, so
+// every figure reconciles with every other figure):
 //
-//   Sales              Money earned from selling, as recorded in Sales
-//                      entries. Credit given to a customer is NOT counted
-//                      as a sale (that would double-count); it is tracked
-//                      separately as money owed to the cafeteria.
-//   Credit given       Amount added to what a customer owes. No money
-//                      moves yet, so it does not change cash.
+//   Sales              Money earned from selling. Credit given to a
+//                      customer is NOT counted as a sale (that would
+//                      double-count); it is money owed to the cafeteria.
+//   Credit given       Added to what a customer owes. No money moves.
 //   Credit collected   Payments received from credit customers. Money in.
-//   Outstanding credit Total credit given − total credit collected
-//                      (all time). What customers still owe.
-//   Expenses           Day-to-day costs paid out (vegetables, milk,
-//                      wages, rent, ...). Money out.
-//   Purchases          Goods bought from suppliers. The purchase amount
-//                      is the full value bought; the part not yet paid
-//                      is money the cafeteria owes the supplier.
-//   Supplier payable   Total purchases − total paid to suppliers
-//                      (all time). What the cafeteria still owes.
-//   Cash in Hand       All money in − all money out, all time:
-//                      (Sales + Credit collected)
-//                      − (Expenses + Payments to suppliers)
-//                      "Payments to suppliers" = amount paid at purchase
-//                      time + later supplier payments.
-//   Net Cash Flow      Same formula as Cash in Hand, but for one period
-//                      only (today / week / month / year / custom).
+//   Outstanding credit Total credit given - total credit collected.
+//   Expenses           Day-to-day costs paid out. Money out.
+//   Purchases          Goods bought from suppliers; the unpaid part is
+//                      money the cafeteria owes the supplier.
+//   Supplier payable   Total purchases - total paid to suppliers.
+//   Cash in Hand       (Sales + Credit collected)
+//                      - (Expenses + Payments to suppliers), all time.
+//   Net Cash Flow      Same formula, for one period only.
 //
 // The Ledger lists every transaction with its cash effect; its final
-// running balance always equals Cash in Hand, and the Reports totals
-// for "All Time" always tie out with the Ledger.
+// running balance always equals Cash in Hand.
 // ---------------------------------------------------------------------------
 
-import {
-  CURRENCIES,
-  PAYMENT_METHODS,
-  cleanName,
-  daysAgoISO,
-  filterByPeriod,
-  inPeriod,
-  parseAmount,
-  parseQuantity,
-  round2,
-  round3,
-  sumBy,
-  todayISO,
-  validateAmount,
-  validateAmountAllowZero,
-  validateCafeteriaName,
-  validateCategory,
-  validateDate,
-  validateItemName,
-  validateName,
-  validateNote,
-  validatePaymentMethod,
-  validatePhone,
-  validateQuantity,
-  validateStockReason,
-  validateStockUnit,
-} from './utils.js';
+import { PAYMENT_METHODS, filterByPeriod, inPeriod, round2, sumBy } from './utils.js';
 
-const STORAGE_KEY = 'cafeteria-management-v1'; // key unchanged since v1
-export const SCHEMA_VERSION = 2;
+const API_URL = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(/\/$/, '');
 
 function emptyState() {
   return {
-    schemaVersion: SCHEMA_VERSION,
     settings: { cafeteriaName: 'My Cafeteria', currency: 'AED' },
     sales: [],
     customers: [],
@@ -92,253 +47,11 @@ function emptyState() {
   };
 }
 
-function newId() {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return `id-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
-function nowStamp() {
-  return new Date().toISOString();
-}
-
-// ---------------------------------------------------------------------------
-// Sample data — seeded once on first run so the app can be explored.
-// Spread over the last ~5 weeks so week/month/year reports look real.
-// Removable any time from Settings -> Clear All Data.
-// ---------------------------------------------------------------------------
-
-function sampleState() {
-  const stamp = nowStamp();
-  const rec = (fields) => ({ id: newId(), createdAt: stamp, updatedAt: stamp, ...fields });
-  const methods = PAYMENT_METHODS;
-
-  const customers = [
-    rec({ name: 'Rashid', phone: '+971 50 123 4567' }),
-    rec({ name: 'Suresh Kumar', phone: '+971 55 987 6543' }),
-    rec({ name: 'Mohammed Ali', phone: '' }),
-    rec({ name: 'Faisal', phone: '+971 52 555 0199' }),
-  ];
-
-  const suppliers = [
-    rec({ name: 'Al Noor Trading', phone: '+971 4 555 0132' }),
-    rec({ name: 'Fresh Mart Wholesale', phone: '+971 50 555 0177' }),
-  ];
-
-  // Daily sales for the last 35 days (deterministic amounts, weekends higher).
-  const sales = [];
-  for (let ago = 34; ago >= 0; ago -= 1) {
-    const date = daysAgoISO(ago);
-    const day = new Date(`${date}T00:00:00`).getDay();
-    const base = 950 + ((ago * 137) % 420);
-    const amount = round2(day === 5 || day === 6 ? base * 1.25 : base);
-    sales.push(
-      rec({
-        date,
-        amount: ago === 0 ? 860 : amount,
-        paymentMethod: methods[ago % methods.length],
-        note: ago === 0 ? 'Morning + lunch so far' : '',
-      }),
-    );
-  }
-
-  const expenses = [];
-  const expensePlan = [
-    [0, 'Vegetables', 75, 'Morning market'], [0, 'Other', 45, 'Cleaning items'],
-    [1, 'Milk', 90, ''], [1, 'Vegetables', 110, ''],
-    [2, 'Transport', 60, 'Delivery'], [3, 'Milk', 95, ''],
-    [4, 'Gas', 180, 'Cylinder refill'], [5, 'Vegetables', 320, 'Weekly market'],
-    [7, 'Wages', 2400, 'Staff wages — week'], [8, 'Milk', 92, ''],
-    [10, 'Vegetables', 285, ''], [12, 'Electricity', 640, 'Monthly bill'],
-    [14, 'Wages', 2400, 'Staff wages — week'], [15, 'Milk', 98, ''],
-    [18, 'Vegetables', 310, ''], [20, 'Water', 210, 'Monthly bill'],
-    [21, 'Wages', 2400, 'Staff wages — week'], [24, 'Rent', 4500, 'Monthly rent'],
-    [26, 'Vegetables', 295, ''], [28, 'Wages', 2400, 'Staff wages — week'],
-    [30, 'Gas', 175, 'Cylinder refill'], [33, 'Milk', 90, ''],
-  ];
-  expensePlan.forEach(([ago, category, amount, note], i) => {
-    expenses.push(
-      rec({
-        date: daysAgoISO(ago),
-        amount,
-        category,
-        paymentMethod: category === 'Wages' || category === 'Rent' ? 'Bank Transfer' : methods[i % 2],
-        note,
-      }),
-    );
-  });
-
-  const purchases = [
-    rec({
-      supplierId: suppliers[0].id, item: 'Rice, oil, flour — monthly stock',
-      date: daysAgoISO(20), amount: 3850, paidAmount: 2000,
-      paymentMethod: 'Bank Transfer', note: 'Invoice 1042',
-    }),
-    rec({
-      supplierId: suppliers[1].id, item: 'Chicken and frozen items',
-      date: daysAgoISO(6), amount: 1240, paidAmount: 1240,
-      paymentMethod: 'Cash', note: '',
-    }),
-    rec({
-      supplierId: suppliers[1].id, item: 'Vegetables — bulk order',
-      date: daysAgoISO(2), amount: 680, paidAmount: 300,
-      paymentMethod: 'Cash', note: 'Balance to pay this week',
-    }),
-    rec({
-      supplierId: suppliers[0].id, item: 'Tea, sugar, disposable cups',
-      date: daysAgoISO(1), amount: 460, paidAmount: 0,
-      paymentMethod: 'Cash', note: 'Pay on delivery next order',
-    }),
-  ];
-
-  const supplierPayments = [
-    rec({
-      supplierId: suppliers[0].id, purchaseId: purchases[0].id,
-      date: daysAgoISO(9), amount: 1000, paymentMethod: 'Bank Transfer',
-      note: 'Part payment — Invoice 1042',
-    }),
-  ];
-
-  const inventoryItems = [
-    rec({ name: 'Rice', unit: 'kg', quantity: 85, lowStockThreshold: 25 }),
-    rec({ name: 'Cooking Oil', unit: 'L', quantity: 18, lowStockThreshold: 20 }),
-    rec({ name: 'Chicken', unit: 'kg', quantity: 32, lowStockThreshold: 15 }),
-    rec({ name: 'Milk', unit: 'L', quantity: 9, lowStockThreshold: 12 }),
-    rec({ name: 'Tea Powder', unit: 'kg', quantity: 6.5, lowStockThreshold: 3 }),
-    rec({ name: 'Sugar', unit: 'kg', quantity: 24, lowStockThreshold: 10 }),
-    rec({ name: 'Disposable Cups', unit: 'packets', quantity: 14, lowStockThreshold: 10 }),
-    rec({ name: 'Eggs', unit: 'dozen', quantity: 11, lowStockThreshold: 8 }),
-  ];
-
-  const stockAdjustments = [
-    rec({ itemId: inventoryItems[0].id, date: daysAgoISO(20), change: 100, reason: 'Purchase received', note: 'Monthly stock' }),
-    rec({ itemId: inventoryItems[0].id, date: daysAgoISO(1), change: -15, reason: 'Used in kitchen', note: '' }),
-    rec({ itemId: inventoryItems[3].id, date: daysAgoISO(1), change: -6, reason: 'Used in kitchen', note: '' }),
-  ];
-
-  return {
-    schemaVersion: SCHEMA_VERSION,
-    settings: { cafeteriaName: 'My Cafeteria', currency: 'AED' },
-    sales,
-    customers,
-    creditEntries: [
-      rec({ customerId: customers[0].id, type: 'credit', amount: 120, date: daysAgoISO(12), paymentMethod: null, note: 'Tea + snacks' }),
-      rec({ customerId: customers[0].id, type: 'payment', amount: 120, date: daysAgoISO(10), paymentMethod: 'Cash', note: '' }),
-      rec({ customerId: customers[0].id, type: 'credit', amount: 85, date: daysAgoISO(1), paymentMethod: null, note: 'Lunch' }),
-      rec({ customerId: customers[1].id, type: 'credit', amount: 240, date: daysAgoISO(3), paymentMethod: null, note: 'Meals for the week' }),
-      rec({ customerId: customers[1].id, type: 'payment', amount: 100, date: todayISO(), paymentMethod: 'UPI / Online', note: '' }),
-      rec({ customerId: customers[2].id, type: 'credit', amount: 60, date: todayISO(), paymentMethod: null, note: 'Breakfast' }),
-      rec({ customerId: customers[3].id, type: 'credit', amount: 310, date: daysAgoISO(8), paymentMethod: null, note: 'Team lunch' }),
-      rec({ customerId: customers[3].id, type: 'payment', amount: 310, date: daysAgoISO(5), paymentMethod: 'Card', note: '' }),
-    ],
-    expenses,
-    suppliers,
-    purchases,
-    supplierPayments,
-    inventoryItems,
-    stockAdjustments,
-  };
-}
-
-// ---------------------------------------------------------------------------
-// Loading + migration
-//
-// v1 shape: { settings, sales, customers, creditEntries, expenses }
-//           (no schemaVersion, no paymentMethod, no suppliers/inventory)
-// v2 adds:  schemaVersion, paymentMethod on money records, suppliers,
-//           purchases, supplierPayments, inventoryItems, stockAdjustments.
-//
-// Migration never drops v1 records: existing sales/expenses/payments are
-// assumed to have been Cash (the only option in v1) and the new modules
-// simply start empty.
-// ---------------------------------------------------------------------------
-
-export function migrateState(parsed) {
-  if (!parsed || typeof parsed !== 'object') return null;
-  if (!parsed.settings || typeof parsed.settings !== 'object') return null;
-  const arrays = ['sales', 'customers', 'creditEntries', 'expenses'];
-  if (!arrays.every((key) => Array.isArray(parsed[key]))) return null;
-
-  const withMethod = (record) => ({
-    ...record,
-    paymentMethod: PAYMENT_METHODS.includes(record.paymentMethod)
-      ? record.paymentMethod
-      : 'Cash',
-  });
-
-  return {
-    schemaVersion: SCHEMA_VERSION,
-    settings: {
-      cafeteriaName: parsed.settings.cafeteriaName || 'My Cafeteria',
-      currency: CURRENCIES.includes(parsed.settings.currency)
-        ? parsed.settings.currency
-        : 'AED',
-    },
-    sales: parsed.sales.map(withMethod),
-    customers: parsed.customers,
-    creditEntries: parsed.creditEntries.map((entry) =>
-      entry.type === 'payment'
-        ? withMethod(entry)
-        : { ...entry, paymentMethod: entry.paymentMethod ?? null },
-    ),
-    expenses: parsed.expenses.map(withMethod),
-    suppliers: Array.isArray(parsed.suppliers) ? parsed.suppliers : [],
-    purchases: Array.isArray(parsed.purchases) ? parsed.purchases.map(withMethod) : [],
-    supplierPayments: Array.isArray(parsed.supplierPayments)
-      ? parsed.supplierPayments.map(withMethod)
-      : [],
-    inventoryItems: Array.isArray(parsed.inventoryItems) ? parsed.inventoryItems : [],
-    stockAdjustments: Array.isArray(parsed.stockAdjustments) ? parsed.stockAdjustments : [],
-  };
-}
-
-function loadInitialState() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw === null) {
-      // First run only: seed sample data so the app can be explored.
-      // It can be removed any time from Settings -> Clear all data.
-      const seeded = sampleState();
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(seeded));
-      return seeded;
-    }
-    const migrated = migrateState(JSON.parse(raw));
-    if (migrated) {
-      // Persist the migrated shape so the upgrade happens exactly once.
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated));
-      } catch {
-        // Storage full/blocked: still run with the migrated data in memory.
-      }
-      return migrated;
-    }
-  } catch {
-    // Corrupted/unavailable storage: fall through to a clean empty state.
-  }
-  return emptyState();
-}
-
-let state = loadInitialState();
+let state = emptyState();
 const listeners = new Set();
 
-function persist() {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  } catch {
-    throw new Error('Could not save. Your browser storage may be full or blocked.');
-  }
-}
-
-function commit(nextState) {
-  const previous = state;
-  state = nextState;
-  try {
-    persist();
-  } catch (err) {
-    state = previous;
-    throw err;
-  }
+function setState(nextState) {
+  state = { ...emptyState(), ...nextState };
   listeners.forEach((listener) => listener(state));
 }
 
@@ -349,6 +62,179 @@ export function getState() {
 export function subscribe(listener) {
   listeners.add(listener);
   return () => listeners.delete(listener);
+}
+
+// --- API helper -------------------------------------------------------------
+// Sends the login cookie with every request (credentials: 'include').
+// Server errors arrive as { error: "clean message" } and are rethrown as
+// Error objects the forms already know how to display as toasts.
+
+async function api(path, { method = 'GET', body } = {}) {
+  let response;
+  try {
+    response = await fetch(`${API_URL}${path}`, {
+      method,
+      credentials: 'include',
+      headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new Error('Cannot reach the server. Is the backend running on port 5000?');
+  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    if (response.status === 401) {
+      // Session expired — tell the app to show the login page again.
+      window.dispatchEvent(new CustomEvent('cafeteria:unauthorized'));
+    }
+    throw new Error(data.error || 'Something went wrong. Please try again.');
+  }
+  return data;
+}
+
+/** Reload the full state from the server and notify all pages. */
+export async function loadState() {
+  setState(await api('/state'));
+  return state;
+}
+
+// --- Auth -------------------------------------------------------------------
+
+/** { needsSetup, user } — decides between register / login / the app. */
+export function fetchSession() {
+  return api('/auth/status');
+}
+
+export async function login(email, password) {
+  const { user } = await api('/auth/login', { method: 'POST', body: { email, password } });
+  await loadState();
+  return user;
+}
+
+/** First run only: creates the owner account. */
+export async function registerOwner({ name, email, password }) {
+  const { user } = await api('/auth/register', {
+    method: 'POST',
+    body: { name, email, password },
+  });
+  await loadState();
+  return user;
+}
+
+export async function logout() {
+  await api('/auth/logout', { method: 'POST' }).catch(() => {});
+  setState(emptyState());
+}
+
+export async function listUsers() {
+  const { users } = await api('/auth/users');
+  return users;
+}
+
+export async function createUser({ name, email, password, role }) {
+  const { user } = await api('/auth/users', {
+    method: 'POST',
+    body: { name, email, password, role },
+  });
+  return user;
+}
+
+// --- Mutations --------------------------------------------------------------
+// Each write goes to the API, then the state is refreshed from the server
+// so what is on screen always matches the database.
+
+async function mutate(path, options, pick) {
+  const data = await api(path, options);
+  await loadState();
+  return pick ? data[pick] : data;
+}
+
+export function addSale(fields) {
+  return mutate('/sales', { method: 'POST', body: fields }, 'sale');
+}
+export function updateSale(id, fields) {
+  return mutate(`/sales/${id}`, { method: 'PUT', body: fields }, 'sale');
+}
+export function deleteSale(id) {
+  return mutate(`/sales/${id}`, { method: 'DELETE' });
+}
+
+export function addExpense(fields) {
+  return mutate('/expenses', { method: 'POST', body: fields }, 'expense');
+}
+export function updateExpense(id, fields) {
+  return mutate(`/expenses/${id}`, { method: 'PUT', body: fields }, 'expense');
+}
+export function deleteExpense(id) {
+  return mutate(`/expenses/${id}`, { method: 'DELETE' });
+}
+
+export function addCustomer(fields) {
+  return mutate('/customers', { method: 'POST', body: fields }, 'customer');
+}
+export function updateCustomer(id, fields) {
+  return mutate(`/customers/${id}`, { method: 'PUT', body: fields }, 'customer');
+}
+export function deleteCustomer(id) {
+  return mutate(`/customers/${id}`, { method: 'DELETE' });
+}
+export function addCreditEntry({ customerId, ...fields }) {
+  return mutate(`/customers/${customerId}/entries`, { method: 'POST', body: fields }, 'entry');
+}
+export function deleteCreditEntry(id) {
+  return mutate(`/customers/entries/${id}`, { method: 'DELETE' });
+}
+
+export function addSupplier(fields) {
+  return mutate('/suppliers', { method: 'POST', body: fields }, 'supplier');
+}
+export function updateSupplier(id, fields) {
+  return mutate(`/suppliers/${id}`, { method: 'PUT', body: fields }, 'supplier');
+}
+export function deleteSupplier(id) {
+  return mutate(`/suppliers/${id}`, { method: 'DELETE' });
+}
+
+export function addPurchase(fields) {
+  return mutate('/purchases', { method: 'POST', body: fields }, 'purchase');
+}
+export function updatePurchase(id, fields) {
+  return mutate(`/purchases/${id}`, { method: 'PUT', body: fields }, 'purchase');
+}
+export function deletePurchase(id) {
+  return mutate(`/purchases/${id}`, { method: 'DELETE' });
+}
+export function addSupplierPayment({ purchaseId, ...fields }) {
+  return mutate(`/purchases/${purchaseId}/payments`, { method: 'POST', body: fields }, 'payment');
+}
+export function deleteSupplierPayment(id) {
+  return mutate(`/purchases/payments/${id}`, { method: 'DELETE' });
+}
+
+export function addInventoryItem(fields) {
+  return mutate('/stock', { method: 'POST', body: fields }, 'item');
+}
+export function updateInventoryItem(id, fields) {
+  return mutate(`/stock/${id}`, { method: 'PUT', body: fields }, 'item');
+}
+export function deleteInventoryItem(id) {
+  return mutate(`/stock/${id}`, { method: 'DELETE' });
+}
+export function adjustStock({ itemId, ...fields }) {
+  return mutate(`/stock/${itemId}/adjustments`, { method: 'POST', body: fields }, 'adjustment');
+}
+export function deleteStockAdjustment(id) {
+  return mutate(`/stock/adjustments/${id}`, { method: 'DELETE' });
+}
+
+export function updateSettings(fields) {
+  return mutate('/settings', { method: 'PUT', body: fields }, 'settings');
+}
+export function clearAllData() {
+  return mutate('/settings/clear-data', { method: 'POST' });
+}
+export function loadSampleData() {
+  return mutate('/settings/load-sample', { method: 'POST' });
 }
 
 // ---------------------------------------------------------------------------
@@ -604,513 +490,6 @@ export function ledgerRows(fromState = state) {
     running = round2(running + entry.cashEffect);
     return { ...entry, balanceAfter: running };
   });
-}
-
-// ---------------------------------------------------------------------------
-// Validation guards (throw clean, user-facing errors)
-// ---------------------------------------------------------------------------
-
-function guard(error) {
-  if (error) throw new Error(error);
-}
-
-function guardMoneyEntry({ date, amount, note, paymentMethod }) {
-  guard(validateDate(date));
-  guard(validateAmount(amount));
-  guard(validateNote(note));
-  guard(validatePaymentMethod(paymentMethod));
-}
-
-function findOrThrow(list, id, label) {
-  const record = list.find((r) => r.id === id);
-  if (!record) throw new Error(`That ${label} no longer exists.`);
-  return record;
-}
-
-function guardUniqueName(list, name, excludeId, label) {
-  const duplicate = list.some(
-    (r) => r.id !== excludeId && r.name.toLowerCase() === name.toLowerCase(),
-  );
-  if (duplicate) throw new Error(`A ${label} with this name already exists.`);
-}
-
-// --- Sales -----------------------------------------------------------------
-
-export function addSale({ date, amount, paymentMethod = 'Cash', note }) {
-  guardMoneyEntry({ date, amount, note, paymentMethod });
-  const stamp = nowStamp();
-  const record = {
-    id: newId(),
-    date,
-    amount: parseAmount(amount),
-    paymentMethod,
-    note: String(note ?? '').trim(),
-    createdAt: stamp,
-    updatedAt: stamp,
-  };
-  commit({ ...state, sales: [...state.sales, record] });
-  return record;
-}
-
-export function updateSale(id, { date, amount, paymentMethod = 'Cash', note }) {
-  guardMoneyEntry({ date, amount, note, paymentMethod });
-  findOrThrow(state.sales, id, 'sales entry');
-  commit({
-    ...state,
-    sales: state.sales.map((s) =>
-      s.id === id
-        ? {
-            ...s, date, amount: parseAmount(amount), paymentMethod,
-            note: String(note ?? '').trim(), updatedAt: nowStamp(),
-          }
-        : s,
-    ),
-  });
-}
-
-export function deleteSale(id) {
-  commit({ ...state, sales: state.sales.filter((s) => s.id !== id) });
-}
-
-// --- Expenses --------------------------------------------------------------
-
-export function addExpense({ date, amount, category, paymentMethod = 'Cash', note }) {
-  guardMoneyEntry({ date, amount, note, paymentMethod });
-  guard(validateCategory(category));
-  const stamp = nowStamp();
-  const record = {
-    id: newId(),
-    date,
-    amount: parseAmount(amount),
-    category,
-    paymentMethod,
-    note: String(note ?? '').trim(),
-    createdAt: stamp,
-    updatedAt: stamp,
-  };
-  commit({ ...state, expenses: [...state.expenses, record] });
-  return record;
-}
-
-export function updateExpense(id, { date, amount, category, paymentMethod = 'Cash', note }) {
-  guardMoneyEntry({ date, amount, note, paymentMethod });
-  guard(validateCategory(category));
-  findOrThrow(state.expenses, id, 'expense');
-  commit({
-    ...state,
-    expenses: state.expenses.map((e) =>
-      e.id === id
-        ? {
-            ...e, date, amount: parseAmount(amount), category, paymentMethod,
-            note: String(note ?? '').trim(), updatedAt: nowStamp(),
-          }
-        : e,
-    ),
-  });
-}
-
-export function deleteExpense(id) {
-  commit({ ...state, expenses: state.expenses.filter((e) => e.id !== id) });
-}
-
-// --- Credit customers ------------------------------------------------------
-
-export function addCustomer({ name, phone }) {
-  guard(validateName(name, 'Customer name'));
-  guard(validatePhone(phone));
-  const clean = cleanName(name);
-  guardUniqueName(state.customers, clean, null, 'customer');
-  const stamp = nowStamp();
-  const record = {
-    id: newId(),
-    name: clean,
-    phone: String(phone ?? '').trim(),
-    createdAt: stamp,
-    updatedAt: stamp,
-  };
-  commit({ ...state, customers: [...state.customers, record] });
-  return record;
-}
-
-export function updateCustomer(id, { name, phone }) {
-  guard(validateName(name, 'Customer name'));
-  guard(validatePhone(phone));
-  findOrThrow(state.customers, id, 'customer');
-  const clean = cleanName(name);
-  guardUniqueName(state.customers, clean, id, 'customer');
-  commit({
-    ...state,
-    customers: state.customers.map((c) =>
-      c.id === id
-        ? { ...c, name: clean, phone: String(phone ?? '').trim(), updatedAt: nowStamp() }
-        : c,
-    ),
-  });
-}
-
-/** Deleting a customer also deletes their credit/payment history. */
-export function deleteCustomer(id) {
-  commit({
-    ...state,
-    customers: state.customers.filter((c) => c.id !== id),
-    creditEntries: state.creditEntries.filter((e) => e.customerId !== id),
-  });
-}
-
-/**
- * Record credit given to a customer, or a payment received from them.
- * A payment can never exceed the customer's current balance, so a
- * balance can never go negative.
- */
-export function addCreditEntry({ customerId, type, amount, date, paymentMethod = 'Cash', note }) {
-  if (type !== 'credit' && type !== 'payment') throw new Error('Invalid entry type.');
-  findOrThrow(state.customers, customerId, 'customer');
-  guard(validateDate(date));
-  guard(validateAmount(amount));
-  guard(validateNote(note));
-  if (type === 'payment') guard(validatePaymentMethod(paymentMethod));
-  const value = parseAmount(amount);
-  if (type === 'payment') {
-    const balance = customerBalance(customerId);
-    if (value > balance) {
-      throw new Error(
-        balance === 0
-          ? 'This customer has no outstanding balance to pay.'
-          : `Payment cannot be more than the outstanding balance (${balance.toFixed(2)}).`,
-      );
-    }
-  }
-  const stamp = nowStamp();
-  const record = {
-    id: newId(),
-    customerId,
-    type,
-    amount: value,
-    date,
-    paymentMethod: type === 'payment' ? paymentMethod : null,
-    note: String(note ?? '').trim(),
-    createdAt: stamp,
-    updatedAt: stamp,
-  };
-  commit({ ...state, creditEntries: [...state.creditEntries, record] });
-  return record;
-}
-
-export function deleteCreditEntry(id) {
-  const entry = state.creditEntries.find((e) => e.id === id);
-  if (!entry) return;
-  if (entry.type === 'credit') {
-    // Removing credit that has already been partly paid would push the
-    // balance below zero — block it and explain why.
-    const remaining = state.creditEntries.filter(
-      (e) => e.id !== id && e.customerId === entry.customerId,
-    );
-    const credit = sumBy(remaining.filter((e) => e.type === 'credit'), (e) => e.amount);
-    const paid = sumBy(remaining.filter((e) => e.type === 'payment'), (e) => e.amount);
-    if (paid > credit) {
-      throw new Error('This credit cannot be deleted because payments have already been received against it.');
-    }
-  }
-  commit({ ...state, creditEntries: state.creditEntries.filter((e) => e.id !== id) });
-}
-
-// --- Suppliers & purchases -------------------------------------------------
-
-export function addSupplier({ name, phone }) {
-  guard(validateName(name, 'Supplier name'));
-  guard(validatePhone(phone));
-  const clean = cleanName(name);
-  guardUniqueName(state.suppliers, clean, null, 'supplier');
-  const stamp = nowStamp();
-  const record = {
-    id: newId(),
-    name: clean,
-    phone: String(phone ?? '').trim(),
-    createdAt: stamp,
-    updatedAt: stamp,
-  };
-  commit({ ...state, suppliers: [...state.suppliers, record] });
-  return record;
-}
-
-export function updateSupplier(id, { name, phone }) {
-  guard(validateName(name, 'Supplier name'));
-  guard(validatePhone(phone));
-  findOrThrow(state.suppliers, id, 'supplier');
-  const clean = cleanName(name);
-  guardUniqueName(state.suppliers, clean, id, 'supplier');
-  commit({
-    ...state,
-    suppliers: state.suppliers.map((s) =>
-      s.id === id
-        ? { ...s, name: clean, phone: String(phone ?? '').trim(), updatedAt: nowStamp() }
-        : s,
-    ),
-  });
-}
-
-/** Deleting a supplier also deletes their purchases and payments. */
-export function deleteSupplier(id) {
-  commit({
-    ...state,
-    suppliers: state.suppliers.filter((s) => s.id !== id),
-    purchases: state.purchases.filter((p) => p.supplierId !== id),
-    supplierPayments: state.supplierPayments.filter((p) => p.supplierId !== id),
-  });
-}
-
-function guardPurchase({ supplierId, item, date, amount, paidAmount, paymentMethod, note }) {
-  findOrThrow(state.suppliers, supplierId, 'supplier');
-  guard(validateItemName(item, 'Item / description'));
-  guard(validateDate(date));
-  guard(validateAmount(amount));
-  guard(validateAmountAllowZero(paidAmount, 'Amount paid now'));
-  guard(validatePaymentMethod(paymentMethod));
-  guard(validateNote(note));
-  if (parseAmount(paidAmount) > parseAmount(amount)) {
-    throw new Error('Amount paid now cannot be more than the purchase amount.');
-  }
-}
-
-export function addPurchase(fields) {
-  guardPurchase(fields);
-  const stamp = nowStamp();
-  const record = {
-    id: newId(),
-    supplierId: fields.supplierId,
-    item: cleanName(fields.item),
-    date: fields.date,
-    amount: parseAmount(fields.amount),
-    paidAmount: parseAmount(fields.paidAmount),
-    paymentMethod: fields.paymentMethod,
-    note: String(fields.note ?? '').trim(),
-    createdAt: stamp,
-    updatedAt: stamp,
-  };
-  commit({ ...state, purchases: [...state.purchases, record] });
-  return record;
-}
-
-export function updatePurchase(id, fields) {
-  guardPurchase(fields);
-  findOrThrow(state.purchases, id, 'purchase');
-  // Later supplier payments already made against this purchase must stay
-  // covered: paid-now + later payments can never exceed the amount.
-  const laterPaid = sumBy(
-    state.supplierPayments.filter((p) => p.purchaseId === id),
-    (p) => p.amount,
-  );
-  if (round2(parseAmount(fields.paidAmount) + laterPaid) > parseAmount(fields.amount)) {
-    throw new Error(
-      'This purchase already has payments recorded against it, so the amount cannot be less than what has been paid in total.',
-    );
-  }
-  commit({
-    ...state,
-    purchases: state.purchases.map((p) =>
-      p.id === id
-        ? {
-            ...p,
-            supplierId: fields.supplierId,
-            item: cleanName(fields.item),
-            date: fields.date,
-            amount: parseAmount(fields.amount),
-            paidAmount: parseAmount(fields.paidAmount),
-            paymentMethod: fields.paymentMethod,
-            note: String(fields.note ?? '').trim(),
-            updatedAt: nowStamp(),
-          }
-        : p,
-    ),
-  });
-}
-
-export function deletePurchase(id) {
-  if (state.supplierPayments.some((p) => p.purchaseId === id)) {
-    throw new Error(
-      'This purchase has supplier payments recorded against it. Delete those payments first.',
-    );
-  }
-  commit({ ...state, purchases: state.purchases.filter((p) => p.id !== id) });
-}
-
-/**
- * Pay a supplier against one specific purchase. The payment can never
- * exceed what is still payable on that purchase, so a supplier balance
- * can never go negative.
- */
-export function addSupplierPayment({ purchaseId, date, amount, paymentMethod = 'Cash', note }) {
-  const purchase = findOrThrow(state.purchases, purchaseId, 'purchase');
-  guardMoneyEntry({ date, amount, note, paymentMethod });
-  const value = parseAmount(amount);
-  const remaining = purchaseRemaining(purchaseId);
-  if (value > remaining) {
-    throw new Error(
-      remaining === 0
-        ? 'This purchase is already fully paid.'
-        : `Payment cannot be more than the amount still payable (${remaining.toFixed(2)}).`,
-    );
-  }
-  const stamp = nowStamp();
-  const record = {
-    id: newId(),
-    supplierId: purchase.supplierId,
-    purchaseId,
-    date,
-    amount: value,
-    paymentMethod,
-    note: String(note ?? '').trim(),
-    createdAt: stamp,
-    updatedAt: stamp,
-  };
-  commit({ ...state, supplierPayments: [...state.supplierPayments, record] });
-  return record;
-}
-
-export function deleteSupplierPayment(id) {
-  commit({
-    ...state,
-    supplierPayments: state.supplierPayments.filter((p) => p.id !== id),
-  });
-}
-
-// --- Inventory -------------------------------------------------------------
-
-export function addInventoryItem({ name, unit, quantity, lowStockThreshold }) {
-  guard(validateItemName(name, 'Item name'));
-  guard(validateStockUnit(unit));
-  guard(validateQuantity(quantity, { allowZero: true, label: 'Opening quantity' }));
-  guard(validateQuantity(lowStockThreshold, { allowZero: true, label: 'Low-stock level' }));
-  const clean = cleanName(name);
-  guardUniqueName(state.inventoryItems, clean, null, 'stock item');
-  const stamp = nowStamp();
-  const record = {
-    id: newId(),
-    name: clean,
-    unit,
-    quantity: parseQuantity(quantity),
-    lowStockThreshold: parseQuantity(lowStockThreshold),
-    createdAt: stamp,
-    updatedAt: stamp,
-  };
-  commit({ ...state, inventoryItems: [...state.inventoryItems, record] });
-  return record;
-}
-
-/** Name/unit/low-stock level only — quantity changes go through
- *  adjustStock so every change has a date and a reason. */
-export function updateInventoryItem(id, { name, unit, lowStockThreshold }) {
-  guard(validateItemName(name, 'Item name'));
-  guard(validateStockUnit(unit));
-  guard(validateQuantity(lowStockThreshold, { allowZero: true, label: 'Low-stock level' }));
-  findOrThrow(state.inventoryItems, id, 'stock item');
-  const clean = cleanName(name);
-  guardUniqueName(state.inventoryItems, clean, id, 'stock item');
-  commit({
-    ...state,
-    inventoryItems: state.inventoryItems.map((item) =>
-      item.id === id
-        ? {
-            ...item, name: clean, unit,
-            lowStockThreshold: parseQuantity(lowStockThreshold),
-            updatedAt: nowStamp(),
-          }
-        : item,
-    ),
-  });
-}
-
-/** Deleting a stock item also deletes its adjustment history. */
-export function deleteInventoryItem(id) {
-  commit({
-    ...state,
-    inventoryItems: state.inventoryItems.filter((i) => i.id !== id),
-    stockAdjustments: state.stockAdjustments.filter((a) => a.itemId !== id),
-  });
-}
-
-/**
- * Add stock (+) or remove stock (−) with a reason. Stock can never go
- * below zero.
- */
-export function adjustStock({ itemId, direction, quantity, date, reason, note }) {
-  const item = findOrThrow(state.inventoryItems, itemId, 'stock item');
-  if (direction !== 'in' && direction !== 'out') throw new Error('Invalid stock direction.');
-  guard(validateQuantity(quantity));
-  guard(validateDate(date));
-  guard(validateStockReason(reason));
-  guard(validateNote(note));
-  const qty = parseQuantity(quantity);
-  const change = direction === 'in' ? qty : -qty;
-  const nextQuantity = round3(Number(item.quantity) + change);
-  if (nextQuantity < 0) {
-    throw new Error(
-      `Only ${item.quantity} ${item.unit} of ${item.name} in stock — cannot remove ${qty} ${item.unit}.`,
-    );
-  }
-  const stamp = nowStamp();
-  const record = {
-    id: newId(),
-    itemId,
-    date,
-    change,
-    reason,
-    note: String(note ?? '').trim(),
-    createdAt: stamp,
-    updatedAt: stamp,
-  };
-  commit({
-    ...state,
-    inventoryItems: state.inventoryItems.map((i) =>
-      i.id === itemId ? { ...i, quantity: nextQuantity, updatedAt: stamp } : i,
-    ),
-    stockAdjustments: [...state.stockAdjustments, record],
-  });
-  return record;
-}
-
-/** Undo one stock adjustment (reverses its effect on quantity). */
-export function deleteStockAdjustment(id) {
-  const adjustment = state.stockAdjustments.find((a) => a.id === id);
-  if (!adjustment) return;
-  const item = state.inventoryItems.find((i) => i.id === adjustment.itemId);
-  if (item) {
-    const nextQuantity = round3(Number(item.quantity) - Number(adjustment.change));
-    if (nextQuantity < 0) {
-      throw new Error('This adjustment cannot be removed because the stock has already been used.');
-    }
-    commit({
-      ...state,
-      inventoryItems: state.inventoryItems.map((i) =>
-        i.id === item.id ? { ...i, quantity: nextQuantity, updatedAt: nowStamp() } : i,
-      ),
-      stockAdjustments: state.stockAdjustments.filter((a) => a.id !== id),
-    });
-    return;
-  }
-  commit({ ...state, stockAdjustments: state.stockAdjustments.filter((a) => a.id !== id) });
-}
-
-// --- Settings --------------------------------------------------------------
-
-export function updateSettings({ cafeteriaName, currency }) {
-  guard(validateCafeteriaName(cafeteriaName));
-  if (!CURRENCIES.includes(currency)) throw new Error('Please select a valid currency.');
-  commit({
-    ...state,
-    settings: { cafeteriaName: cleanName(cafeteriaName), currency },
-  });
-}
-
-/** Remove every record but keep the settings. Sample data is NOT re-seeded. */
-export function clearAllData() {
-  commit({ ...emptyState(), settings: state.settings });
-}
-
-/** Replace everything with fresh sample data (used from Settings). */
-export function loadSampleData() {
-  const sample = sampleState();
-  commit({ ...sample, settings: state.settings });
 }
 
 // Re-exported so pages can test a date against a period via the store too.
