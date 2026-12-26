@@ -157,15 +157,17 @@ measures and deployment notes.
 
 ## Online payments
 
-On the **Credit** page each customer with a balance has a **Payment
-Link** button: choose the amount (full balance or a part amount),
-generate the link, then Copy it or send it on WhatsApp. The customer
-pays by card/UPI on the gateway's hosted page (Stripe for AED,
-Razorpay for INR); once the gateway confirms payment to the server,
-the payment appears in the customer's history automatically. Recent
-links with pending/paid status are shown in the customer's expanded
-history (Refresh status re-checks). If the gateway keys are not set up
-on the server yet, the modal says so and manual Receive Payment keeps
+On the **Credit** page, **Receive Payment** opens one popup. Manual
+Save is **Cash only**. Selecting **Card**, **Bank Transfer** or
+**UPI / Online** auto-generates a secure payment link for the typed
+amount (full balance or a part amount, regenerated when the amount
+changes) — Copy it or send it on WhatsApp. There is no manual save for
+non-cash methods: the customer pays on the gateway's hosted page
+(Stripe for AED, Razorpay for INR), and only after successful payment
+does the webhook record it and reduce the balance automatically.
+Recent links with pending/paid status are shown in the customer's
+expanded history (Refresh status re-checks). If the gateway keys are
+not set up on the server yet, the popup says so; Cash recording keeps
 working. Owners can see the setup status in Settings → Online
 Payments. Supplier payments remain recorded payments in Purchases —
 partial amounts are allowed there too.

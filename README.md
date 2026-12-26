@@ -154,12 +154,15 @@ cafeteria-management-system/
 
 ## Online payments (card / UPI payment links)
 
-Credit customers can pay online: on the **Credit** page, tap
-**Payment Link** for a customer, choose the amount (full balance or a
-smaller part amount), and send them the link (Copy or WhatsApp). They
-pay on the gateway's hosted page — card/UPI details never touch this
-app — and the payment is recorded in the books automatically when the
-gateway confirms it by webhook.
+On the **Credit** page, **Receive Payment** opens one popup. Manual
+Save exists **only for Cash** (money in hand). Selecting **Card**,
+**Bank Transfer** or **UPI / Online** shows no save button — instead a
+secure payment link auto-generates for the typed amount (full balance
+or a smaller part amount); send it by Copy or WhatsApp. The customer
+pays on the gateway's hosted page — card/UPI details never touch this
+app — and only after successful payment does the gateway webhook save
+it to the database and reduce the balance automatically. A non-cash
+payment can therefore never be recorded before the money arrives.
 
 - Currency **AED** → **Stripe** (cards, Apple Pay). Get test keys at
   https://dashboard.stripe.com (Developers → API keys, `sk_test_...`).
@@ -177,8 +180,8 @@ gateway confirms it by webhook.
   Webhooks need a public HTTPS address — when testing on your laptop,
   expose the server with a tunnel such as
   [ngrok](https://ngrok.com) (`ngrok http 5000`) and use that URL.
-- Without keys, online payments are simply off and manual payment
-  recording works as before. Settings → Online Payments shows the
+- Without keys, online payments are simply off (the popup says so);
+  Cash recording still works. Settings → Online Payments shows the
   current setup status.
 - Paying **suppliers** online works through the supplier's own payment
   link: a business cannot charge its own card through its own
@@ -188,5 +191,4 @@ gateway confirms it by webhook.
   that link, you pay on the supplier's page, then **Record Payment**
   (partial amounts allowed) updates the books. Customer payment links
   above are the opposite direction — money coming in, recorded
-  automatically by webhook, so never enter those again under
-  Receive Payment.
+  automatically by webhook only after successful payment.

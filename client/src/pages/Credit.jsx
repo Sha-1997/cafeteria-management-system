@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   addCreditEntry,
   addCustomer,
@@ -20,7 +20,6 @@ import {
   validateDate,
   validateName,
   validateNote,
-  validatePaymentMethod,
   validatePhone,
 } from '../utils.js';
 import {
@@ -32,7 +31,6 @@ import {
   MethodBadge,
   Modal,
   PageHead,
-  PaymentMethodField,
   SearchBox,
   useSaving,
 } from '../components/ui.jsx';
@@ -40,8 +38,18 @@ import {
 export default function Credit({ state, showToast }) {
   const { currency } = state.settings;
   const [customerForm, setCustomerForm] = useState(null); // {id?, name, phone}
-  const [entryForm, setEntryForm] = useState(null); // {customer, type, date, amount, paymentMethod, note}
-  const [linkForm, setLinkForm] = useState(null); // {customer, amount, result, error}
+  const [entryForm, setEntryForm] = useState(null); // Give Credit only: {customer, type, date, amount, paymentMethod, note}
+  // One Receive Payment popup. Manual Save is for Cash (money in hand)
+  // and Card Machine (tap succeeded on the POS machine in the shop).
+  // Online Payment Link has NO manual save: a secure Stripe link
+  // auto-generates for the typed amount, the customer pays on Stripe's
+  // page, and only the verified webhook saves it to the database and
+  // drops the balance — so an online payment can never be recorded
+  // before the money really arrives.
+  const [receiveForm, setReceiveForm] = useState(null);
+  // {customer, amount, method, date, note, linkResult, linkError}
+  const [linkGenerating, setLinkGenerating] = useState(false);
+  const linkRequestRef = useRef(0);
   const [errors, setErrors] = useState({});
   const [expandedId, setExpandedId] = useState(null);
   const [confirm, setConfirm] = useState(null); // {title, message, action}
@@ -92,8 +100,6 @@ export default function Credit({ state, showToast }) {
     const nextErrors = {
       date: validateDate(entryForm.date),
       amount: amountError,
-      paymentMethod:
-        entryForm.type === 'payment' ? validatePaymentMethod(entryForm.paymentMethod) : null,
       note: validateNote(entryForm.note),
     };
     setErrors(nextErrors);
@@ -113,25 +119,91 @@ export default function Credit({ state, showToast }) {
     );
   }
 
-  function submitLink(e) {
-    e.preventDefault();
-    const balance = customerBalance(linkForm.customer.id, state);
-    let amountError = validateAmount(linkForm.amount);
-    if (!amountError && Number(linkForm.amount) > balance) {
-      amountError = `Payment link cannot be more than the outstanding balance (${formatMoney(balance, currency)}).`;
+  const RECEIVE_METHODS = ['Cash', 'Card Machine', 'Online Payment Link'];
+  const isOnlineMethod = (method) => method === 'Online Payment Link';
+
+  function receiveAmountError(customer, amount) {
+    const balance = customerBalance(customer.id, state);
+    let amountError = validateAmount(amount);
+    if (!amountError && Number(amount) > balance) {
+      amountError =
+        balance === 0
+          ? 'This customer has no outstanding balance to pay.'
+          : `Payment cannot be more than the outstanding balance (${formatMoney(balance, currency)}).`;
     }
+    return amountError;
+  }
+
+  async function generateLink(customer, amount) {
+    const amountError = receiveAmountError(customer, amount);
     setErrors({ amount: amountError });
     if (amountError) return;
-    run(async () => {
-      try {
-        const result = await createPaymentLink(linkForm.customer.id, linkForm.amount);
-        setLinkForm((current) => ({ ...current, result, error: null }));
-      } catch (err) {
-        // e.g. gateway keys not set up yet — show it inside the modal.
-        setLinkForm((current) => ({ ...current, result: null, error: err.message }));
-        throw err;
-      }
-    }, 'Payment link created.');
+    const requestId = ++linkRequestRef.current;
+    setLinkGenerating(true);
+    try {
+      const result = await createPaymentLink(customer.id, amount);
+      if (linkRequestRef.current !== requestId) return; // a newer amount superseded this
+      setReceiveForm((current) =>
+        current && current.customer.id === customer.id
+          ? { ...current, linkResult: result, linkError: null }
+          : current,
+      );
+    } catch (err) {
+      if (linkRequestRef.current !== requestId) return;
+      // e.g. gateway keys not set up yet — show it inside the modal.
+      setReceiveForm((current) =>
+        current && current.customer.id === customer.id
+          ? { ...current, linkResult: null, linkError: err.message }
+          : current,
+      );
+    } finally {
+      if (linkRequestRef.current === requestId) setLinkGenerating(false);
+    }
+  }
+
+  // When Online Payment Link is selected, auto-generate the payment link
+  // for the typed amount and regenerate (debounced) when the amount
+  // changes — no Generate click needed. Partial amounts are normal:
+  // e.g. balance 140, link for 40 today, the remaining 100 stays owed.
+  useEffect(() => {
+    if (!receiveForm || !isOnlineMethod(receiveForm.method)) return undefined;
+    const timer = setTimeout(() => {
+      generateLink(receiveForm.customer, receiveForm.amount);
+    }, 700);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [receiveForm?.customer.id, receiveForm?.amount, receiveForm?.method]);
+
+  function submitReceive(e) {
+    e.preventDefault();
+    if (isOnlineMethod(receiveForm.method)) {
+      // No manual save for Online Payment Link: the gateway webhook
+      // records the payment only after Stripe success.
+      // Submitting here only retries link generation.
+      generateLink(receiveForm.customer, receiveForm.amount);
+      return;
+    }
+    const nextErrors = {
+      date: validateDate(receiveForm.date),
+      amount: receiveAmountError(receiveForm.customer, receiveForm.amount),
+      note: validateNote(receiveForm.note),
+    };
+    setErrors(nextErrors);
+    if (Object.values(nextErrors).some(Boolean)) return;
+    run(
+      () =>
+        addCreditEntry({
+          customerId: receiveForm.customer.id,
+          type: 'payment',
+          date: receiveForm.date,
+          amount: receiveForm.amount,
+          // Manual save path: Cash, or Card Machine stored as 'Card'.
+          paymentMethod: receiveForm.method === 'Card Machine' ? 'Card' : 'Cash',
+          note: receiveForm.note,
+        }),
+      'Payment received.',
+      () => setReceiveForm(null),
+    );
   }
 
   function linksFor(customerId) {
@@ -230,30 +302,18 @@ export default function Credit({ state, showToast }) {
                     title={customer.balance === 0 ? 'No outstanding balance' : undefined}
                     onClick={() => {
                       setErrors({});
-                      setEntryForm({
-                        customer, type: 'payment', date: todayISO(),
-                        amount: '', paymentMethod: 'Cash', note: '',
+                      setReceiveForm({
+                        customer,
+                        amount: String(customer.balance),
+                        method: 'Cash',
+                        date: todayISO(),
+                        note: '',
+                        linkResult: null,
+                        linkError: null,
                       });
                     }}
                   >
                     Receive Payment
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-small btn-ghost"
-                    disabled={customer.balance === 0}
-                    title={customer.balance === 0 ? 'No outstanding balance' : 'Send a card/UPI payment link'}
-                    onClick={() => {
-                      setErrors({});
-                      setLinkForm({
-                        customer,
-                        amount: String(customer.balance),
-                        result: null,
-                        error: null,
-                      });
-                    }}
-                  >
-                    Payment Link
                   </button>
                   <button
                     type="button"
@@ -420,24 +480,10 @@ export default function Credit({ state, showToast }) {
 
       {entryForm && (
         <Modal
-          title={
-            entryForm.type === 'credit'
-              ? `Give Credit — ${entryForm.customer.name}`
-              : `Receive Payment — ${entryForm.customer.name}`
-          }
+          title={`Give Credit — ${entryForm.customer.name}`}
           onClose={() => setEntryForm(null)}
         >
           <form onSubmit={submitEntry} noValidate>
-            {entryForm.type === 'payment' && (
-              <p className="form-note">
-                Outstanding balance:{' '}
-                <strong>{formatMoney(customerBalance(entryForm.customer.id, state), currency)}</strong>
-                <br />
-                For money already received (cash/card machine/bank). Online
-                link payments are recorded automatically — do not enter them
-                here again.
-              </p>
-            )}
             <Field label="Date" error={errors.date}>
               <input
                 type="date"
@@ -455,19 +501,11 @@ export default function Credit({ state, showToast }) {
                 onChange={(e) => setEntryForm({ ...entryForm, amount: e.target.value })}
               />
             </Field>
-            {entryForm.type === 'payment' && (
-              <PaymentMethodField
-                label="Received by"
-                value={entryForm.paymentMethod}
-                error={errors.paymentMethod}
-                onChange={(paymentMethod) => setEntryForm({ ...entryForm, paymentMethod })}
-              />
-            )}
             <Field label="Note (optional)" error={errors.note}>
               <input
                 type="text"
                 maxLength={200}
-                placeholder={entryForm.type === 'credit' ? 'e.g. Lunch' : 'e.g. Part payment'}
+                placeholder="e.g. Lunch"
                 value={entryForm.note}
                 onChange={(e) => setEntryForm({ ...entryForm, note: e.target.value })}
               />
@@ -475,68 +513,142 @@ export default function Credit({ state, showToast }) {
             <FormActions
               saving={saving}
               onCancel={() => setEntryForm(null)}
-              submitLabel={entryForm.type === 'credit' ? 'Give Credit' : 'Receive Payment'}
+              submitLabel="Give Credit"
             />
           </form>
         </Modal>
       )}
 
-      {linkForm && (
+      {receiveForm && (
         <Modal
-          title={`Payment Link — ${linkForm.customer.name}`}
-          onClose={() => setLinkForm(null)}
+          title={`Receive Payment — ${receiveForm.customer.name}`}
+          onClose={() => setReceiveForm(null)}
         >
-          <form onSubmit={submitLink} noValidate>
+          <form onSubmit={submitReceive} noValidate>
             <p className="form-note">
               Outstanding balance:{' '}
-              <strong>{formatMoney(customerBalance(linkForm.customer.id, state), currency)}</strong>
+              <strong>{formatMoney(customerBalance(receiveForm.customer.id, state), currency)}</strong>
               <br />
-              Customer pays online; payment is recorded automatically when it
-              succeeds. The full balance is filled in — change it to collect a
-              smaller part amount now.
+              {isOnlineMethod(receiveForm.method)
+                ? 'Payment happens through this secure link — the customer pays on the payment page, and it is recorded automatically only after successful payment. There is no manual save for this method.'
+                : receiveForm.method === 'Card Machine'
+                  ? 'Tap the card on the machine first — Save only after the machine shows payment successful. Change the amount to record a part payment; the rest stays outstanding.'
+                  : 'Cash received in hand — Save records it now. Change the amount to record a part payment; the rest stays outstanding.'}
             </p>
             <Field label={`Amount (${currency})`} error={errors.amount}>
               <input
                 type="text"
                 inputMode="decimal"
-                placeholder="e.g. 50"
-                value={linkForm.amount}
+                placeholder="e.g. 40"
+                value={receiveForm.amount}
                 onChange={(e) =>
-                  setLinkForm({ ...linkForm, amount: e.target.value, result: null, error: null })
+                  setReceiveForm({
+                    ...receiveForm,
+                    amount: e.target.value,
+                    linkResult: null,
+                    linkError: null,
+                  })
                 }
               />
             </Field>
-            {linkForm.error && <p className="form-note form-note-error">{linkForm.error}</p>}
-            {linkForm.result && (
-              <div className="form-note">
-                <p>
-                  Link ready ({linkForm.result.gateway === 'stripe' ? 'Stripe' : 'Razorpay'}):{' '}
-                  <strong>{formatMoney(linkForm.result.amount, linkForm.result.currency)}</strong>
-                </p>
-                <p className="payment-link-url">{linkForm.result.url}</p>
-                <div className="payment-link-actions">
-                  <button type="button" className="btn btn-small btn-primary" onClick={() => copyLink(linkForm.result.url)}>
-                    Copy Link
-                  </button>
-                  <a
-                    className="btn btn-small btn-ghost"
-                    href={whatsappUrl(linkForm.customer, linkForm.result)}
-                    target="_blank"
-                    rel="noreferrer"
+            <Field label="Received by">
+              <select
+                value={receiveForm.method}
+                onChange={(e) =>
+                  setReceiveForm({
+                    ...receiveForm,
+                    method: e.target.value,
+                    linkResult: null,
+                    linkError: null,
+                  })
+                }
+              >
+                {RECEIVE_METHODS.map((method) => (
+                  <option key={method} value={method}>
+                    {method}
+                  </option>
+                ))}
+              </select>
+            </Field>
+
+            {isOnlineMethod(receiveForm.method) ? (
+              <>
+                {linkGenerating && <p className="form-note">Generating payment link…</p>}
+                {receiveForm.linkError && (
+                  <p className="form-note form-note-error">{receiveForm.linkError}</p>
+                )}
+                {receiveForm.linkResult && (
+                  <div className="form-note">
+                    <p>
+                      Link ready (
+                      {receiveForm.linkResult.gateway === 'stripe' ? 'Stripe' : 'Razorpay'}):{' '}
+                      <strong>
+                        {formatMoney(receiveForm.linkResult.amount, receiveForm.linkResult.currency)}
+                      </strong>
+                    </p>
+                    <p className="payment-link-url">{receiveForm.linkResult.url}</p>
+                    <div className="payment-link-actions">
+                      <button
+                        type="button"
+                        className="btn btn-small btn-primary"
+                        onClick={() => copyLink(receiveForm.linkResult.url)}
+                      >
+                        Copy Link
+                      </button>
+                      <a
+                        className="btn btn-small btn-ghost"
+                        href={whatsappUrl(receiveForm.customer, receiveForm.linkResult)}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Send on WhatsApp
+                      </a>
+                    </div>
+                  </div>
+                )}
+                <div className="form-actions">
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => setReceiveForm(null)}
                   >
-                    Send on WhatsApp
-                  </a>
+                    Close
+                  </button>
+                  <button type="submit" className="btn btn-primary" disabled={linkGenerating}>
+                    {linkGenerating
+                      ? 'Generating…'
+                      : receiveForm.linkResult
+                        ? 'Regenerate Link'
+                        : 'Generate Link'}
+                  </button>
                 </div>
-                <p className="list-sub">
-                  When the customer pays, the payment is recorded here automatically.
-                </p>
-              </div>
+              </>
+            ) : (
+              <>
+                <Field label="Date" error={errors.date}>
+                  <input
+                    type="date"
+                    value={receiveForm.date}
+                    max={todayISO()}
+                    onChange={(e) => setReceiveForm({ ...receiveForm, date: e.target.value })}
+                  />
+                </Field>
+                <Field label="Note (optional)" error={errors.note}>
+                  <input
+                    type="text"
+                    maxLength={200}
+                    placeholder="e.g. Part payment"
+                    value={receiveForm.note}
+                    onChange={(e) => setReceiveForm({ ...receiveForm, note: e.target.value })}
+                  />
+                </Field>
+                <FormActions
+                  saving={saving}
+                  onCancel={() => setReceiveForm(null)}
+                  submitLabel="Save Payment"
+                />
+              </>
             )}
-            <FormActions
-              saving={saving}
-              onCancel={() => setLinkForm(null)}
-              submitLabel="Generate Link"
-            />
           </form>
         </Modal>
       )}
