@@ -174,6 +174,25 @@ export default function Credit({ state, showToast }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [receiveForm?.customer.id, receiveForm?.amount, receiveForm?.method]);
 
+  // If the customer pays through the link (e.g. in another browser)
+  // while this popup is open, the webhook saves it server-side and the
+  // auto-refresh brings the paid status here — then close the popup
+  // automatically and confirm with a toast. No manual save, no refresh.
+  useEffect(() => {
+    if (!receiveForm?.linkResult) return;
+    const paid = (state.paymentLinks || []).find(
+      (link) => link.id === receiveForm.linkResult.id && link.status === 'paid',
+    );
+    if (paid) {
+      const remaining = customerBalance(receiveForm.customer.id, state);
+      showToast(
+        `Payment received: ${formatMoney(paid.amount, paid.currency)} from ${receiveForm.customer.name}. Balance saved — remaining ${formatMoney(remaining, currency)}.`,
+      );
+      setReceiveForm(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.paymentLinks, receiveForm?.linkResult?.id]);
+
   function submitReceive(e) {
     e.preventDefault();
     if (isOnlineMethod(receiveForm.method)) {

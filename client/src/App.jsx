@@ -72,7 +72,7 @@ export default function App() {
 
   // Auto-refresh so balances update on screen after an online payment
   // (webhook records it server-side) without a manual page refresh:
-  // refetch quietly when the window regains focus, and every 15 seconds
+  // refetch quietly when the window regains focus, and every 5 seconds
   // while a payment link is still pending. This only replaces the data
   // state — open modals/forms keep their own local state untouched.
   const hasPendingPaymentLink = (state.paymentLinks || []).some(
@@ -86,7 +86,7 @@ export default function App() {
     window.addEventListener('focus', refreshQuietly);
     document.addEventListener('visibilitychange', refreshQuietly);
     const timer = hasPendingPaymentLink
-      ? setInterval(refreshQuietly, 15000)
+      ? setInterval(refreshQuietly, 5000)
       : null;
     return () => {
       window.removeEventListener('focus', refreshQuietly);
