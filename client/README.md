@@ -5,7 +5,8 @@ customer credit, expenses, purchases & suppliers, inventory, a full
 ledger, and daily / weekly / monthly / yearly reports with CSV export
 and printing.
 
-Built with **Vite + React (JavaScript)**. No UI libraries — just React,
+Built with **Vite + React + TypeScript** (strict mode;
+`npm run build` type-checks first, then builds). No UI libraries — just React,
 plain CSS, and state-based page switching.
 
 ## Features

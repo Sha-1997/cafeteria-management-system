@@ -6,9 +6,9 @@ daily / weekly / monthly / yearly reports — with proper, reconciling
 accounting, login with owner/cashier roles, and a MySQL database so
 the same data is available on every device.
 
-- **Client** — React (Vite), in `client/`
-- **Server** — Node.js + Express + MySQL (raw parameterized SQL, no
-  ORM), in `server/`
+- **Client** — React + TypeScript (Vite), in `client/`
+- **Server** — Node.js + Express + TypeScript + Prisma ORM + MySQL,
+  in `server/`
 
 ## Features
 
@@ -85,12 +85,14 @@ PORT=5000
 NODE_ENV=development
 CLIENT_ORIGIN=http://localhost:5173
 JWT_SECRET=<a long random secret, at least 32 characters>
-DB_HOST=localhost
-DB_PORT=3306
-DB_USER=root
-DB_PASSWORD=<your MySQL password, empty for XAMPP default>
-DB_NAME=cafeteria_management
+DATABASE_URL="mysql://root:yourpassword@localhost:3306/cafeteria_management"
 ```
+
+`DATABASE_URL` is the Prisma/MySQL connection string:
+`mysql://USER:PASSWORD@HOST:PORT/DATABASE`. XAMPP's default root has
+no password, so it would be
+`mysql://root:@localhost:3306/cafeteria_management`. If your password
+contains special characters (`@`, `#`, `/`, …), URL-encode them.
 
 Generate a secret with:
 
@@ -109,6 +111,11 @@ npm install
 npm run migrate
 npm run seed        (optional — sample data, only if the books are empty)
 ```
+
+`npm run migrate` runs `prisma generate` + `prisma db push`: it
+creates any missing tables/columns from `server/prisma/schema.prisma`
+and leaves existing data untouched, so it is safe to run again on a
+database that already has your books.
 
 ### 5. Run the server
 
@@ -139,7 +146,8 @@ To stop either server, press `Ctrl + C` in its terminal.
 bcrypt password hashing · JWT in an httpOnly cookie (SameSite=Lax,
 Secure in production) · first-run-only registration · owner/cashier
 roles enforced server-side · rate-limited login · helmet headers ·
-CORS locked to the client origin · parameterized SQL only ·
+CORS locked to the client origin · Prisma ORM (parameterized
+queries only) ·
 server-side validation mirroring the client · balance checks inside
 database transactions · clean error messages (no stack traces) ·
 secrets only in `.env`. Details in `server/README.md`.
@@ -148,8 +156,8 @@ secrets only in `.env`. Details in `server/README.md`.
 
 ```
 cafeteria-management-system/
-├── client/    React frontend (see client/README.md)
-└── server/    Express + MySQL API (see server/README.md)
+├── client/    React + TypeScript frontend (see client/README.md)
+└── server/    Express + TypeScript + Prisma + MySQL API (see server/README.md)
 ```
 
 ## Online payments (card / UPI payment links)

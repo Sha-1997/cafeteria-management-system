@@ -1,0 +1,241 @@
+// Cafeteria Management System — Prisma schema (MySQL).
+//
+// This models the EXACT tables/columns that already exist in the
+// database (snake_case names via @map/@@map), so an existing database
+// with real data keeps working unchanged. Money is DECIMAL(12,2) so
+// amounts are exact (never FLOAT); stock quantities are DECIMAL(12,3).
+//
+// `npm run migrate` runs `prisma db push`, which creates any missing
+// tables/columns and leaves existing data untouched.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  owner
+  cashier
+}
+
+enum Currency {
+  AED
+  INR
+}
+
+enum EntryType {
+  credit
+  payment
+}
+
+enum Gateway {
+  stripe
+  razorpay
+}
+
+enum PaymentLinkStatus {
+  pending
+  paid
+  expired
+  failed
+}
+
+model User {
+  id           BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  name         String   @db.VarChar(60)
+  email        String   @unique(map: "uq_users_email") @db.VarChar(190)
+  passwordHash String   @map("password_hash") @db.VarChar(100)
+  role         Role     @default(cashier)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamp(0)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamp(0)
+
+  @@map("users")
+}
+
+/// Single-row table (id is always 1): cafeteria name and currency.
+model Settings {
+  id            Int      @id @db.UnsignedTinyInt
+  cafeteriaName String   @default("My Cafeteria") @map("cafeteria_name") @db.VarChar(60)
+  currency      Currency @default(AED)
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamp(0)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamp(0)
+
+  @@map("settings")
+}
+
+model Sale {
+  id            BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  saleDate      DateTime @map("sale_date") @db.Date
+  amount        Decimal  @db.Decimal(12, 2)
+  paymentMethod String   @default("Cash") @map("payment_method") @db.VarChar(20)
+  note          String   @default("") @db.VarChar(200)
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamp(0)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamp(0)
+
+  @@index([saleDate], map: "idx_sales_date")
+  @@map("sales")
+}
+
+model Customer {
+  id             BigInt         @id @default(autoincrement()) @db.UnsignedBigInt
+  name           String         @unique(map: "uq_customers_name") @db.VarChar(60)
+  phone          String         @default("") @db.VarChar(20)
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamp(0)
+  updatedAt      DateTime       @updatedAt @map("updated_at") @db.Timestamp(0)
+  creditEntries  CreditEntry[]
+  paymentLinks   PaymentLink[]
+
+  @@map("customers")
+}
+
+/// One row per credit given OR payment received.
+/// Balance = SUM(credit) - SUM(payment); enforced never-negative in the API.
+model CreditEntry {
+  id            BigInt        @id @default(autoincrement()) @db.UnsignedBigInt
+  customerId    BigInt        @map("customer_id") @db.UnsignedBigInt
+  entryType     EntryType     @map("entry_type")
+  entryDate     DateTime      @map("entry_date") @db.Date
+  amount        Decimal       @db.Decimal(12, 2)
+  paymentMethod String?       @map("payment_method") @db.VarChar(20)
+  note          String        @default("") @db.VarChar(200)
+  createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamp(0)
+  updatedAt     DateTime      @updatedAt @map("updated_at") @db.Timestamp(0)
+  customer      Customer      @relation(fields: [customerId], references: [id], onDelete: Cascade, map: "fk_credit_customer")
+  paymentLinks  PaymentLink[]
+
+  @@index([customerId], map: "idx_credit_customer")
+  @@index([entryDate], map: "idx_credit_date")
+  @@map("credit_entries")
+}
+
+model Expense {
+  id            BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  expenseDate   DateTime @map("expense_date") @db.Date
+  category      String   @db.VarChar(30)
+  amount        Decimal  @db.Decimal(12, 2)
+  paymentMethod String   @default("Cash") @map("payment_method") @db.VarChar(20)
+  paidTo        String   @default("") @map("paid_to") @db.VarChar(80)
+  note          String   @default("") @db.VarChar(200)
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamp(0)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamp(0)
+
+  @@index([expenseDate], map: "idx_expenses_date")
+  @@map("expenses")
+}
+
+/// paymentLink = the supplier's OWN online payment link (their
+/// Stripe/Razorpay/bank link), if they gave one. The owner pays on the
+/// supplier's page, then records the payment here. payoutNote = free
+/// text for the supplier's UPI ID / bank details.
+model Supplier {
+  id               BigInt            @id @default(autoincrement()) @db.UnsignedBigInt
+  name             String            @unique(map: "uq_suppliers_name") @db.VarChar(60)
+  phone            String            @default("") @db.VarChar(20)
+  paymentLink      String            @default("") @map("payment_link") @db.VarChar(500)
+  payoutNote       String            @default("") @map("payout_note") @db.VarChar(200)
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamp(0)
+  updatedAt        DateTime          @updatedAt @map("updated_at") @db.Timestamp(0)
+  purchases        Purchase[]
+  supplierPayments SupplierPayment[]
+
+  @@map("suppliers")
+}
+
+/// paidNow = amount paid at purchase time; the rest is payable and is
+/// settled later through supplier_payments.
+model Purchase {
+  id               BigInt            @id @default(autoincrement()) @db.UnsignedBigInt
+  supplierId       BigInt            @map("supplier_id") @db.UnsignedBigInt
+  purchaseDate     DateTime          @map("purchase_date") @db.Date
+  item             String            @db.VarChar(80)
+  amount           Decimal           @db.Decimal(12, 2)
+  paidNow          Decimal           @default(0) @map("paid_now") @db.Decimal(12, 2)
+  paymentMethod    String            @default("Cash") @map("payment_method") @db.VarChar(20)
+  note             String            @default("") @db.VarChar(200)
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamp(0)
+  updatedAt        DateTime          @updatedAt @map("updated_at") @db.Timestamp(0)
+  supplier         Supplier          @relation(fields: [supplierId], references: [id], onDelete: Cascade, map: "fk_purchases_supplier")
+  supplierPayments SupplierPayment[]
+
+  @@index([supplierId], map: "idx_purchases_supplier")
+  @@index([purchaseDate], map: "idx_purchases_date")
+  @@map("purchases")
+}
+
+model SupplierPayment {
+  id            BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  purchaseId    BigInt   @map("purchase_id") @db.UnsignedBigInt
+  supplierId    BigInt   @map("supplier_id") @db.UnsignedBigInt
+  paymentDate   DateTime @map("payment_date") @db.Date
+  amount        Decimal  @db.Decimal(12, 2)
+  paymentMethod String   @default("Cash") @map("payment_method") @db.VarChar(20)
+  note          String   @default("") @db.VarChar(200)
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamp(0)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamp(0)
+  purchase      Purchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade, map: "fk_supplier_payments_purchase")
+  supplier      Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade, map: "fk_supplier_payments_supplier")
+
+  @@index([purchaseId], map: "idx_supplier_payments_purchase")
+  @@index([supplierId], map: "idx_supplier_payments_supplier")
+  @@index([paymentDate], map: "idx_supplier_payments_date")
+  @@map("supplier_payments")
+}
+
+model StockItem {
+  id            BigInt            @id @default(autoincrement()) @db.UnsignedBigInt
+  name          String            @unique(map: "uq_stock_items_name") @db.VarChar(80)
+  unit          String            @db.VarChar(10)
+  quantity      Decimal           @default(0) @db.Decimal(12, 3)
+  lowThreshold  Decimal           @default(0) @map("low_threshold") @db.Decimal(12, 3)
+  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamp(0)
+  updatedAt     DateTime          @updatedAt @map("updated_at") @db.Timestamp(0)
+  adjustments   StockAdjustment[]
+
+  @@map("stock_items")
+}
+
+/// quantityChange is signed: positive = stock in, negative = stock out.
+model StockAdjustment {
+  id             BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  itemId         BigInt    @map("item_id") @db.UnsignedBigInt
+  adjustmentDate DateTime  @map("adjustment_date") @db.Date
+  quantityChange Decimal   @map("quantity_change") @db.Decimal(12, 3)
+  reason         String    @db.VarChar(40)
+  note           String    @default("") @db.VarChar(200)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamp(0)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamp(0)
+  item           StockItem @relation(fields: [itemId], references: [id], onDelete: Cascade, map: "fk_stock_adjustments_item")
+
+  @@index([itemId], map: "idx_stock_adjustments_item")
+  @@index([adjustmentDate], map: "idx_stock_adjustments_date")
+  @@map("stock_adjustments")
+}
+
+/// Online payment links sent to credit customers (Stripe Checkout for AED,
+/// Razorpay Payment Link for INR). A link starts 'pending'; only a verified
+/// gateway webhook marks it 'paid' and creates the credit_entries payment
+/// row it points to. Creating a newer link expires older pending ones.
+model PaymentLink {
+  id            BigInt            @id @default(autoincrement()) @db.UnsignedBigInt
+  customerId    BigInt            @map("customer_id") @db.UnsignedBigInt
+  gateway       Gateway
+  gatewayRef    String?           @map("gateway_ref") @db.VarChar(190)
+  url           String            @default("") @db.VarChar(500)
+  amount        Decimal           @db.Decimal(12, 2)
+  currency      Currency
+  status        PaymentLinkStatus @default(pending)
+  creditEntryId BigInt?           @map("credit_entry_id") @db.UnsignedBigInt
+  paidAt        DateTime?         @map("paid_at") @db.Timestamp(0)
+  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamp(0)
+  updatedAt     DateTime          @updatedAt @map("updated_at") @db.Timestamp(0)
+  customer      Customer          @relation(fields: [customerId], references: [id], onDelete: Cascade, map: "fk_payment_links_customer")
+  creditEntry   CreditEntry?      @relation(fields: [creditEntryId], references: [id], onDelete: SetNull, map: "fk_payment_links_credit_entry")
+
+  @@index([customerId], map: "idx_payment_links_customer")
+  @@index([gateway, gatewayRef], map: "idx_payment_links_gateway_ref")
+  @@map("payment_links")
+}

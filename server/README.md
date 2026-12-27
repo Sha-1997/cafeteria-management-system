@@ -1,8 +1,10 @@
 # Cafeteria Management — Server (API)
 
-Node.js + Express + MySQL backend for the Cafeteria Management System.
-Raw SQL with parameterized queries (mysql2/promise) — no ORM, so every
-query is readable in the route files.
+Node.js + Express + TypeScript + Prisma ORM + MySQL backend for the
+Cafeteria Management System. All database access goes through Prisma
+models; the schema lives in `prisma/schema.prisma` and maps onto the
+existing snake_case tables/columns, so an existing database keeps
+working unchanged.
 
 ## Security
 
@@ -19,8 +21,10 @@ query is readable in the route files.
 - **Rate limiting** on login/register (20 attempts / 15 min / IP).
 - **helmet** security headers; **CORS** restricted to `CLIENT_ORIGIN`
   with credentials; JSON body limited to 100 KB.
-- **All SQL is parameterized** (`?` placeholders) — no user input is
-  ever pasted into SQL text (SQL-injection safe).
+- **All queries are parameterized by Prisma** — no user input is ever
+  pasted into SQL text (SQL-injection safe). The only raw SQL is
+  `SELECT ... FOR UPDATE` row locking inside transactions (fixed table
+  names, bound id parameter) and the first-user `GET_LOCK`.
 - **Server-side validation** mirrors the client rules: amount > 0,
   max 2 decimals, max 1,000,000; no future dates; category / payment
   method / unit / reason allow-lists; name, phone, note length checks.
@@ -36,8 +40,13 @@ query is readable in the route files.
 
 ## Database
 
-MySQL 8 (or MariaDB 10.4+). Money is `DECIMAL(12,2)`, quantities
-`DECIMAL(12,3)`. Tables (see `src/db/schema.sql`):
+MySQL 8 (or MariaDB 10.4+), accessed through Prisma with the
+`DATABASE_URL` connection string in `.env`
+(`mysql://USER:PASSWORD@HOST:PORT/DATABASE`). Money is
+`DECIMAL(12,2)`, quantities `DECIMAL(12,3)`; the API returns them as
+plain numbers, and ids as numbers (Prisma `BigInt`/`Decimal` are
+converted in `src/services/stateService.ts`). Tables (see
+`prisma/schema.prisma`):
 
 `users`, `settings`, `sales`, `customers`, `credit_entries`,
 `expenses`, `suppliers`, `purchases`, `supplier_payments`,
@@ -91,25 +100,36 @@ database creation, `.env`, migrate, seed, run server + client).
 server/
 ├── .env.example            Copy to .env and fill in (never commit .env)
 ├── package.json
+├── prisma/
+│   └── schema.prisma       Database schema (Prisma, MySQL)
+├── tsconfig.json           TypeScript (strict)
 └── src/
-    ├── index.js            Entry point (checks DB, then listens)
-    ├── app.js              Express app: helmet, CORS, routes, errors
-    ├── config.js           Environment config, fails fast if missing
+    ├── index.ts            Entry point (checks DB, then listens)
+    ├── app.ts              Express app: helmet, CORS, routes, errors
+    ├── config.ts           Environment config, fails fast if missing
+    ├── types.ts            Shared types + Express req.user
     ├── db/
-    │   ├── pool.js         MySQL pool + transaction helper
-    │   ├── schema.sql      Table definitions
-    │   ├── migrate.js      npm run migrate — create tables
-    │   └── seed.js         npm run seed — sample data (only if empty)
+    │   ├── prisma.ts       PrismaClient singleton + row locking
+    │   ├── ensureSettings.ts  Last step of npm run migrate
+    │   └── seed.ts         npm run seed — sample data (only if empty)
     ├── middleware/
-    │   └── auth.js         JWT cookie, requireAuth, requireOwner
+    │   └── auth.ts         JWT cookie, requireAuth, requireOwner
     ├── routes/             auth, sales, customers, expenses, suppliers,
-    │                       purchases, stock, settings (+ helpers)
+    │                       purchases, stock, settings, webhooks (+ helpers)
     ├── services/
-    │   ├── stateService.js DB rows -> client data shape, GET /api/state
-    │   └── sampleData.js   Sample data insert / clear
+    │   ├── stateService.ts Prisma rows -> client data shape, GET /api/state
+    │   ├── balances.ts     Customer balance calculation
+    │   ├── sampleData.ts   Sample data insert / clear
+    │   └── payments/       Stripe / Razorpay payment links + webhooks
     └── utils/
-        ├── validation.js   Server-side validation rules
-        └── httpError.js    Clean HTTP errors
+        ├── validation.ts   Server-side validation rules
+        └── httpError.ts    Clean HTTP errors
+
+Commands: `npm run dev` (tsx watch), `npm run build`
+(`prisma generate` + `tsc` → `dist/`), `npm start` (compiled server),
+`npm run migrate` (`prisma generate` + `prisma db push` + settings row;
+safe on an existing database — creates what's missing, keeps data),
+`npm run seed`.
 ```
 
 ## Production notes
@@ -117,8 +137,8 @@ server/
 - Set `NODE_ENV=production`, a strong `JWT_SECRET`, and
   `CLIENT_ORIGIN` to your real client address; serve over HTTPS
   (the login cookie becomes `Secure` automatically).
-- Run `npm start` (or a process manager such as PM2) behind a
-  reverse proxy. Back up the MySQL database regularly — it now holds
+- Run `npm run build` then `npm start` (or a process manager such as
+  PM2) behind a reverse proxy. Back up the MySQL database regularly — it now holds
   the only copy of the books.
 
 ## Online payments (Stripe / Razorpay)

@@ -1,0 +1,174 @@
+// Authentication routes.
+//
+// First run: when the users table is empty, POST /register creates the
+// first account as OWNER. After that, registration is closed forever —
+// the owner creates any further accounts (owner/cashier) from Settings.
+// Passwords are stored only as bcrypt hashes, never in plain text.
+
+import { Prisma } from '@prisma/client';
+import bcrypt from 'bcryptjs';
+import { Router } from 'express';
+import rateLimit from 'express-rate-limit';
+import { prisma } from '../db/prisma.js';
+import {
+  clearAuthCookie, issueAuthCookie, readAuthUser, requireAuth, requireOwner,
+} from '../middleware/auth.js';
+import type { AuthUser, Role } from '../types.js';
+import { HttpError, asyncHandler, guard } from '../utils/httpError.js';
+import {
+  ROLES, cleanName, validateEmail, validateName, validatePassword,
+} from '../utils/validation.js';
+
+const router = Router();
+
+// Slow down password-guessing: max 20 auth attempts per 15 minutes per IP.
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many attempts. Please wait a few minutes and try again.' },
+});
+
+interface UserRow {
+  id: bigint;
+  name: string;
+  email: string;
+  role: Role;
+}
+
+const publicUser = (row: UserRow): AuthUser => ({
+  id: Number(row.id), name: row.name, email: row.email, role: row.role,
+});
+
+interface AuthBody {
+  name?: unknown;
+  email?: unknown;
+  password?: unknown;
+  role?: unknown;
+}
+
+// Tells the client whether to show "create owner account" or "log in".
+router.get('/status', asyncHandler(async (req, res) => {
+  const total = await prisma.user.count();
+  res.json({ needsSetup: total === 0, user: readAuthUser(req) });
+}));
+
+router.post('/register', authLimiter, asyncHandler(async (req, res) => {
+  const { name, email, password } = (req.body ?? {}) as AuthBody;
+  guard(validateName(name, 'Your name'));
+  guard(validateEmail(email));
+  guard(validatePassword(password));
+
+  const passwordHash = await bcrypt.hash(String(password), 12);
+  const cleanEmail = String(email).trim().toLowerCase();
+
+  // Named lock so two simultaneous first-run registrations cannot both
+  // become owner: only the first one through creates the account. The
+  // lock is connection-scoped; an interactive transaction uses one
+  // connection throughout, so GET_LOCK/RELEASE_LOCK pair up correctly.
+  const user = await prisma.$transaction(async (tx) => {
+    const [lock] = await tx.$queryRaw<Array<{ locked: number | bigint | null }>>(
+      Prisma.sql`SELECT GET_LOCK('cafeteria_first_user', 5) AS locked`,
+    );
+    if (!lock || !Number(lock.locked)) {
+      throw new HttpError(409, 'Setup is already in progress. Please try again.');
+    }
+    try {
+      const total = await tx.user.count();
+      if (total > 0) {
+        throw new HttpError(
+          403,
+          'Registration is closed. Ask the owner to create your account.',
+        );
+      }
+      const created = await tx.user.create({
+        data: { name: cleanName(name), email: cleanEmail, passwordHash, role: 'owner' },
+      });
+      return publicUser(created);
+    } finally {
+      await tx.$queryRaw(Prisma.sql`SELECT RELEASE_LOCK('cafeteria_first_user')`);
+    }
+  });
+
+  issueAuthCookie(res, user);
+  res.status(201).json({ user });
+}));
+
+router.post('/login', authLimiter, asyncHandler(async (req, res) => {
+  const { email, password } = (req.body ?? {}) as AuthBody;
+  guard(validateEmail(email));
+  if (!password) throw new HttpError(400, 'Please enter your password.');
+
+  const row = await prisma.user.findUnique({
+    where: { email: String(email).trim().toLowerCase() },
+  });
+  // Same message whether the email exists or not, so attackers cannot
+  // discover which emails have accounts. A dummy hash keeps the timing
+  // similar when the email is unknown.
+  const hash = row ? row.passwordHash : '$2a$12$invalidinvalidinvalidinvalidinvalidinvalidinvalidinv';
+  const matches = await bcrypt.compare(String(password), hash).catch(() => false);
+  if (!row || !matches) {
+    throw new HttpError(401, 'Incorrect email or password.');
+  }
+
+  const user = publicUser(row);
+  issueAuthCookie(res, user);
+  res.json({ user });
+}));
+
+router.post('/logout', (_req, res) => {
+  clearAuthCookie(res);
+  res.json({ ok: true });
+});
+
+router.get('/me', requireAuth, (req, res) => {
+  res.json({ user: req.user });
+});
+
+// --- User management (owner only) ------------------------------------------
+
+router.get('/users', requireAuth, requireOwner, asyncHandler(async (_req, res) => {
+  const rows = await prisma.user.findMany({
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+  });
+  res.json({
+    users: rows.map((row) => ({
+      ...publicUser(row),
+      createdAt: row.createdAt.toISOString(),
+    })),
+  });
+}));
+
+router.post('/users', requireAuth, requireOwner, asyncHandler(async (req, res) => {
+  const { name, email, password, role } = (req.body ?? {}) as AuthBody;
+  guard(validateName(name, 'Name'));
+  guard(validateEmail(email));
+  guard(validatePassword(password));
+  if (typeof role !== 'string' || !ROLES.includes(role)) {
+    throw new HttpError(400, 'Please select a valid role.');
+  }
+
+  const passwordHash = await bcrypt.hash(String(password), 12);
+  try {
+    const created = await prisma.user.create({
+      data: {
+        name: cleanName(name),
+        email: String(email).trim().toLowerCase(),
+        passwordHash,
+        role: role as Role,
+      },
+    });
+    res.status(201).json({ user: publicUser(created) });
+  } catch (err) {
+    if (
+      err instanceof Prisma.PrismaClientKnownRequestError &&
+      err.code === 'P2002'
+    ) {
+      throw new HttpError(409, 'A user with this email already exists.');
+    }
+    throw err;
+  }
+}));
+
+export default router;
