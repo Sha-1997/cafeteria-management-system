@@ -51,7 +51,7 @@ model User {
   passwordHash String   @map("password_hash") @db.VarChar(100)
   role         Role     @default(cashier)
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamp(0)
-  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamp(0)
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamp(0)
 
   @@map("users")
 }
@@ -62,7 +62,7 @@ model Settings {
   cafeteriaName String   @default("My Cafeteria") @map("cafeteria_name") @db.VarChar(60)
   currency      Currency @default(AED)
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamp(0)
-  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamp(0)
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamp(0)
 
   @@map("settings")
 }
@@ -74,7 +74,7 @@ model Sale {
   paymentMethod String   @default("Cash") @map("payment_method") @db.VarChar(20)
   note          String   @default("") @db.VarChar(200)
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamp(0)
-  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamp(0)
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamp(0)
 
   @@index([saleDate], map: "idx_sales_date")
   @@map("sales")
@@ -85,7 +85,7 @@ model Customer {
   name           String         @unique(map: "uq_customers_name") @db.VarChar(60)
   phone          String         @default("") @db.VarChar(20)
   createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamp(0)
-  updatedAt      DateTime       @updatedAt @map("updated_at") @db.Timestamp(0)
+  updatedAt      DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamp(0)
   creditEntries  CreditEntry[]
   paymentLinks   PaymentLink[]
 
@@ -103,7 +103,7 @@ model CreditEntry {
   paymentMethod String?       @map("payment_method") @db.VarChar(20)
   note          String        @default("") @db.VarChar(200)
   createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamp(0)
-  updatedAt     DateTime      @updatedAt @map("updated_at") @db.Timestamp(0)
+  updatedAt     DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamp(0)
   customer      Customer      @relation(fields: [customerId], references: [id], onDelete: Cascade, map: "fk_credit_customer")
   paymentLinks  PaymentLink[]
 
@@ -121,7 +121,7 @@ model Expense {
   paidTo        String   @default("") @map("paid_to") @db.VarChar(80)
   note          String   @default("") @db.VarChar(200)
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamp(0)
-  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamp(0)
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamp(0)
 
   @@index([expenseDate], map: "idx_expenses_date")
   @@map("expenses")
@@ -138,7 +138,7 @@ model Supplier {
   paymentLink      String            @default("") @map("payment_link") @db.VarChar(500)
   payoutNote       String            @default("") @map("payout_note") @db.VarChar(200)
   createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamp(0)
-  updatedAt        DateTime          @updatedAt @map("updated_at") @db.Timestamp(0)
+  updatedAt        DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamp(0)
   purchases        Purchase[]
   supplierPayments SupplierPayment[]
 
@@ -157,7 +157,7 @@ model Purchase {
   paymentMethod    String            @default("Cash") @map("payment_method") @db.VarChar(20)
   note             String            @default("") @db.VarChar(200)
   createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamp(0)
-  updatedAt        DateTime          @updatedAt @map("updated_at") @db.Timestamp(0)
+  updatedAt        DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamp(0)
   supplier         Supplier          @relation(fields: [supplierId], references: [id], onDelete: Cascade, map: "fk_purchases_supplier")
   supplierPayments SupplierPayment[]
 
@@ -175,7 +175,7 @@ model SupplierPayment {
   paymentMethod String   @default("Cash") @map("payment_method") @db.VarChar(20)
   note          String   @default("") @db.VarChar(200)
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamp(0)
-  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamp(0)
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamp(0)
   purchase      Purchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade, map: "fk_supplier_payments_purchase")
   supplier      Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade, map: "fk_supplier_payments_supplier")
 
@@ -192,7 +192,7 @@ model StockItem {
   quantity      Decimal           @default(0) @db.Decimal(12, 3)
   lowThreshold  Decimal           @default(0) @map("low_threshold") @db.Decimal(12, 3)
   createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamp(0)
-  updatedAt     DateTime          @updatedAt @map("updated_at") @db.Timestamp(0)
+  updatedAt     DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamp(0)
   adjustments   StockAdjustment[]
 
   @@map("stock_items")
@@ -207,7 +207,7 @@ model StockAdjustment {
   reason         String    @db.VarChar(40)
   note           String    @default("") @db.VarChar(200)
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamp(0)
-  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamp(0)
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamp(0)
   item           StockItem @relation(fields: [itemId], references: [id], onDelete: Cascade, map: "fk_stock_adjustments_item")
 
   @@index([itemId], map: "idx_stock_adjustments_item")
@@ -231,7 +231,7 @@ model PaymentLink {
   creditEntryId BigInt?           @map("credit_entry_id") @db.UnsignedBigInt
   paidAt        DateTime?         @map("paid_at") @db.Timestamp(0)
   createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamp(0)
-  updatedAt     DateTime          @updatedAt @map("updated_at") @db.Timestamp(0)
+  updatedAt     DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamp(0)
   customer      Customer          @relation(fields: [customerId], references: [id], onDelete: Cascade, map: "fk_payment_links_customer")
   creditEntry   CreditEntry?      @relation(fields: [creditEntryId], references: [id], onDelete: SetNull, map: "fk_payment_links_credit_entry")
 
