@@ -14,8 +14,8 @@ services:
       test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p$$MYSQL_ROOT_PASSWORD"]
       interval: 5s
       timeout: 3s
-      retries: 40
-      start_period: 30s
+      retries: 100
+      start_period: 60s
 
   server:
     build: ./server
@@ -28,8 +28,7 @@ services:
     ports:
       - "5000:5000"
     depends_on:
-      db:
-        condition: service_healthy
+      - db
 
   client:
     build:

@@ -23,4 +23,5 @@ COPY --from=build /app/node_modules/.prisma ./node_modules/.prisma
 COPY --from=build /app/dist ./dist
 EXPOSE 5000
 # Apply schema to the database, then start the API.
-CMD ["sh", "-c", "npx prisma db push --skip-generate && node dist/db/ensureSettings.js && node dist/index.js"]
+# Wait for the database (first boot can be slow), then apply schema and start.
+CMD ["sh", "-c", "for i in $(seq 1 60); do npx prisma db push --skip-generate && break || sleep 5; done && node dist/db/ensureSettings.js && node dist/index.js"]
