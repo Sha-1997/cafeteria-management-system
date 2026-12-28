@@ -8,7 +8,8 @@ RUN npm ci
 COPY prisma ./prisma
 COPY tsconfig.json ./
 COPY src ./src
-RUN npx prisma generate && npx tsc
+# Retry: Prisma engine download can hit flaky DNS on some networks.
+RUN for i in 1 2 3 4 5 6 7 8 9 10; do npx prisma generate && break || sleep 5; done && npx tsc
 
 FROM public.ecr.aws/docker/library/node:20-slim
 WORKDIR /app
