@@ -1,9 +1,10 @@
 // Authentication + role checks.
 //
 // Login issues a JWT inside an httpOnly cookie: JavaScript in the browser
-// cannot read it (protects against token theft via XSS), SameSite=Lax
-// limits cross-site sending (CSRF protection), and Secure is set in
-// production so it only travels over HTTPS.
+// cannot read it (protects against token theft via XSS). Locally the
+// client and server are same-site, so SameSite=Lax works; in production
+// the client (e.g. Vercel) and server (e.g. Render) are different sites,
+// so the cookie needs SameSite=None + Secure to be sent at all.
 
 import type { NextFunction, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
@@ -26,7 +27,7 @@ export function issueAuthCookie(res: Response, user: AuthUser): void {
   );
   res.cookie(config.cookieName, token, {
     httpOnly: true,
-    sameSite: 'lax',
+    sameSite: config.isProduction ? 'none' : 'lax',
     secure: config.isProduction,
     maxAge: 7 * 24 * 60 * 60 * 1000,
     path: '/',
@@ -36,7 +37,7 @@ export function issueAuthCookie(res: Response, user: AuthUser): void {
 export function clearAuthCookie(res: Response): void {
   res.clearCookie(config.cookieName, {
     httpOnly: true,
-    sameSite: 'lax',
+    sameSite: config.isProduction ? 'none' : 'lax',
     secure: config.isProduction,
     path: '/',
   });
