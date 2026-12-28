@@ -2,7 +2,7 @@
 # Client http://localhost:5173 · API http://localhost:5000 · MySQL localhost:3306
 services:
   db:
-    image: mysql:8.0
+    image: public.ecr.aws/docker/library/mysql:8.0
     environment:
       MYSQL_ROOT_PASSWORD: cafeteria_root
       MYSQL_DATABASE: cafeteria_management

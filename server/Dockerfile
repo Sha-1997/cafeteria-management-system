@@ -1,5 +1,5 @@
 # Cafeteria Management API — Node.js + Express + TypeScript + Prisma
-FROM node:20-slim AS build
+FROM public.ecr.aws/docker/library/node:20-slim AS build
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates \
   && rm -rf /var/lib/apt/lists/*
@@ -10,7 +10,7 @@ COPY tsconfig.json ./
 COPY src ./src
 RUN npx prisma generate && npx tsc
 
-FROM node:20-slim
+FROM public.ecr.aws/docker/library/node:20-slim
 WORKDIR /app
 ENV NODE_ENV=production
 RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates \
