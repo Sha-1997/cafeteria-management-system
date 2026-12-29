@@ -23,7 +23,7 @@ services:
       NODE_ENV: production
       PORT: 5000
       DATABASE_URL: "mysql://root:cafeteria_root@db:3306/cafeteria_management"
-      JWT_SECRET: "change-me-to-a-long-random-secret-at-least-32-chars"
+      JWT_SECRET: "44d3237144238cdb3ce31e3766bcd049ce5ee8f297ebbf15d914a7756db94122"  # local Docker only; set a real secret in production
       CLIENT_ORIGIN: "http://localhost:5173"
     ports:
       - "5000:5000"
