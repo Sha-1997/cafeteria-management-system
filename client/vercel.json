@@ -1,0 +1,1 @@
+{"rewrites":[{"destination":"https://cafeteria-management-system-63om.onrender.com/api/:path*","source":"/api/:path*"}]}
