@@ -20,7 +20,7 @@ import { asyncHandler } from '../utils/httpError.js';
 import { parseId } from '../utils/validation.js';
 
 const router = Router();
-router.use(rateLimit({ windowMs: 15 * 60 * 1000, limit: 300, standardHeaders: true }));
+router.use(rateLimit({ windowMs: 15 * 60 * 1000, limit: 300, standardHeaders: true, validate: { xForwardedForHeader: false } }));
 
 router.post('/stripe', asyncHandler(async (req, res) => {
   if (!config.payments.stripe.webhookSecret) {
