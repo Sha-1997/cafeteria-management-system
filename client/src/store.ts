@@ -118,9 +118,9 @@ export function fetchSession(): Promise<SessionInfo> {
   return api<SessionInfo>('/auth/status');
 }
 
-export async function login(email: string, password: string): Promise<User> {
+export async function login(email: string, password: string, role?: Role): Promise<User> {
   const { user } = await api<{ user: User }>('/auth/login', {
-    method: 'POST', body: { email, password },
+    method: 'POST', body: { email, password, role },
   });
   await loadState();
   return user;
@@ -161,15 +161,13 @@ export async function changePassword(currentPassword: string, newPassword: strin
   await api('/auth/change-password', { method: 'POST', body: { currentPassword, newPassword } });
 }
 
-export async function forgotPassword(email: string): Promise<string> {
-  const { message } = await api<{ message: string }>('/auth/forgot-password', {
-    method: 'POST', body: { email },
-  });
-  return message;
-}
-
 export async function resetPassword(token: string, newPassword: string): Promise<void> {
   await api('/auth/reset-password', { method: 'POST', body: { token, newPassword } });
+}
+
+export interface SupportFields { name: string; email: string; cafeteria: string; location: string; issue: string }
+export async function contactSupport(fields: SupportFields): Promise<void> {
+  await api('/auth/support', { method: 'POST', body: fields });
 }
 
 export async function logout(): Promise<void> {

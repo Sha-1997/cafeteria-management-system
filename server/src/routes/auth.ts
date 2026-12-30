@@ -12,7 +12,7 @@ import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { config } from '../config.js';
 import { prisma } from '../db/prisma.js';
-import { sendResetEmail } from '../services/mail.js';
+import { sendSupportEmail } from '../services/mail.js';
 import {
   clearAuthCookie, issueAuthCookie, readAuthUser, requireAuth, requireOwner,
 } from '../middleware/auth.js';
@@ -99,7 +99,7 @@ router.post('/register', authLimiter, asyncHandler(async (req, res) => {
 }));
 
 router.post('/login', authLimiter, asyncHandler(async (req, res) => {
-  const { email, password } = (req.body ?? {}) as AuthBody;
+  const { email, password, role } = (req.body ?? {}) as AuthBody;
   guard(validateEmail(email));
   if (!password) throw new HttpError(400, 'Please enter your password.');
 
@@ -113,6 +113,11 @@ router.post('/login', authLimiter, asyncHandler(async (req, res) => {
   const matches = await bcrypt.compare(String(password), hash).catch(() => false);
   if (!row || !matches) {
     throw new HttpError(401, 'Incorrect email or password.');
+  }
+  if ((role === 'owner' || role === 'cashier') && row.role !== role) {
+    throw new HttpError(401, role === 'owner'
+      ? 'This account is not an admin account. Use the Cashier tab.'
+      : 'This account is not a cashier account. Use the Admin tab.');
   }
 
   const user = publicUser(row);
@@ -153,31 +158,6 @@ router.post('/change-password', requireAuth, asyncHandler(async (req, res) => {
   res.json({ ok: true });
 }));
 
-// Forgot password: always the same generic answer (no account discovery),
-// rate-limited by authLimiter, token hashed at rest, expires in 1 hour.
-router.post('/forgot-password', authLimiter, asyncHandler(async (req, res) => {
-  const { email } = (req.body ?? {}) as AuthBody;
-  if (typeof email === 'string') {
-    const row = await prisma.user.findUnique({
-      where: { email: email.trim().toLowerCase() },
-    });
-    if (row) {
-      const token = randomBytes(32).toString('hex');
-      await prisma.user.update({
-        where: { id: row.id },
-        data: {
-          resetTokenHash: createHash('sha256').update(token).digest('hex'),
-          resetExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
-        },
-      });
-      const link = `${config.clientOrigin}/?reset=${token}`;
-      sendResetEmail(row.email, link).catch((err) =>
-        console.error('Reset email failed:', err instanceof Error ? err.message : err));
-    }
-  }
-  res.json({ ok: true, message: 'If that email has an account, a reset link has been sent.' });
-}));
-
 router.post('/reset-password', authLimiter, asyncHandler(async (req, res) => {
   const { token, newPassword } = (req.body ?? {}) as {
     token?: unknown; newPassword?: unknown;
@@ -200,6 +180,26 @@ router.post('/reset-password', authLimiter, asyncHandler(async (req, res) => {
       resetExpiresAt: null,
     },
   });
+  res.json({ ok: true });
+}));
+
+// Contact support (public, rate-limited): details are emailed to the
+// support inbox; password resets are issued manually after verification.
+router.post('/support', authLimiter, asyncHandler(async (req, res) => {
+  const b = (req.body ?? {}) as Record<string, unknown>;
+  const clean = (v: unknown, max: number) => String(v ?? '').trim().slice(0, max);
+  const name = clean(b.name, 80); const email = clean(b.email, 190);
+  const cafeteria = clean(b.cafeteria, 80); const location = clean(b.location, 120);
+  const issue = clean(b.issue, 1000);
+  if (!name || !email || !issue) {
+    throw new HttpError(400, 'Please fill your name, email and the issue.');
+  }
+  guard(validateEmail(email));
+  const sent = await sendSupportEmail(
+    `Cafeteria support request: ${cafeteria || name}`,
+    `Name: ${name}\nEmail: ${email}\nCafeteria: ${cafeteria}\nLocation: ${location}\n\nIssue:\n${issue}`,
+  ).catch(() => false);
+  if (!sent) throw new HttpError(503, 'Support email is not set up yet. Please try again later.');
   res.json({ ok: true });
 }));
 

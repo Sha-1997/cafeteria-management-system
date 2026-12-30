@@ -14,6 +14,7 @@ import Ledger from './pages/Ledger.js';
 import Reports from './pages/Reports.js';
 import Settings from './pages/Settings.js';
 import Login from './pages/Login.js';
+import SupportButton from './components/Support.js';
 import type { AppState, PageProps, ShowToast, User } from './types.js';
 
 const PAGES = [
@@ -206,6 +207,7 @@ export default function App() {
         <div className="sidebar-user">
           <p className="sidebar-user-name">{user.name}</p>
           <p className="sidebar-user-role">{user.role === 'owner' ? 'Owner' : 'Cashier'}</p>
+          <SupportButton className="btn btn-small sidebar-logout" />
           <button type="button" className="btn btn-small sidebar-logout" onClick={handleLogout}>
             Log Out
           </button>

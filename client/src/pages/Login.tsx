@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import type { User } from '../types.js';
-import { demoLogin, forgotPassword, login, registerOwner, resetPassword } from '../store.js';
+import { demoLogin, login, registerOwner, resetPassword } from '../store.js';
 import { Field } from '../components/ui.js';
+import SupportButton from '../components/Support.js';
+import type { Role } from '../types.js';
 
 // Login page. On first run (no users in the database yet) it becomes
 // "Create owner account" instead; after that, registration is closed
@@ -17,7 +19,8 @@ export default function Login({ needsSetup, onLoggedIn }: LoginProps) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [mode, setMode] = useState<'login' | 'forgot' | 'reset'>(() =>
+  const [tab, setTab] = useState<Role>('owner');
+  const [mode, setMode] = useState<'login' | 'reset'>(() =>
     new URLSearchParams(window.location.search).has('reset') ? 'reset' : 'login');
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -27,10 +30,6 @@ export default function Login({ needsSetup, onLoggedIn }: LoginProps) {
     setError(null);
     setBusy(true);
     try {
-      if (mode === 'forgot') {
-        setNotice(await forgotPassword(email));
-        return;
-      }
       if (mode === 'reset') {
         const token = new URLSearchParams(window.location.search).get('reset') ?? '';
         await resetPassword(token, password);
@@ -41,7 +40,7 @@ export default function Login({ needsSetup, onLoggedIn }: LoginProps) {
       }
       const user = needsSetup
         ? await registerOwner({ name, email, password })
-        : await login(email, password);
+        : await login(email, password, tab);
       onLoggedIn(user);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong.');
@@ -71,13 +70,21 @@ export default function Login({ needsSetup, onLoggedIn }: LoginProps) {
         <p className="login-subtitle">
           {needsSetup
             ? 'Welcome! Create the owner account to get started.'
-            : mode === 'forgot'
-              ? 'Enter your email and we will send a reset link.'
-              : mode === 'reset'
+            : mode === 'reset'
                 ? 'Set a new password.'
                 : 'Log in to continue.'}
         </p>
 
+        {!needsSetup && mode === 'login' && (
+          <div className="flex gap-2 mb-4" role="tablist" aria-label="Login type">
+            <button type="button" role="tab" aria-selected={tab === 'owner'}
+              className={`btn flex-1 justify-center ${tab === 'owner' ? 'btn-primary' : 'btn-ghost'}`}
+              onClick={() => setTab('owner')}>Admin</button>
+            <button type="button" role="tab" aria-selected={tab === 'cashier'}
+              className={`btn flex-1 justify-center ${tab === 'cashier' ? 'btn-primary' : 'btn-ghost'}`}
+              onClick={() => setTab('cashier')}>Cashier</button>
+          </div>
+        )}
         <form onSubmit={handleSubmit} noValidate>
           {needsSetup && (
             <Field label="Your name">
@@ -103,7 +110,6 @@ export default function Login({ needsSetup, onLoggedIn }: LoginProps) {
             />
           </Field>
           )}
-          {mode !== 'forgot' && (
           <Field label={mode === 'reset' ? 'New password (at least 8 characters)' : 'Password'}>
             <input
               type="password"
@@ -114,7 +120,6 @@ export default function Login({ needsSetup, onLoggedIn }: LoginProps) {
               required
             />
           </Field>
-          )}
           {notice && <p className="login-hint" role="status">{notice}</p>}
           {needsSetup && (
             <p className="login-hint">At least 8 characters. This account will be the owner.</p>
@@ -125,21 +130,11 @@ export default function Login({ needsSetup, onLoggedIn }: LoginProps) {
               ? 'Please wait…'
               : needsSetup
                 ? 'Create Owner Account'
-                : mode === 'forgot'
-                  ? 'Send Reset Link'
-                  : mode === 'reset'
+                : mode === 'reset'
                     ? 'Set New Password'
                     : 'Log In'}
           </button>
         </form>
-        {!needsSetup && mode === 'login' && (
-          <p className="login-hint mt-3 text-center">
-            <button type="button" className="btn btn-ghost btn-small"
-              onClick={() => { setMode('forgot'); setError(null); setNotice(null); }}>
-              Forgot password?
-            </button>
-          </p>
-        )}
         {!needsSetup && mode !== 'login' && (
           <p className="login-hint mt-3 text-center">
             <button type="button" className="btn btn-ghost btn-small"
@@ -155,6 +150,9 @@ export default function Login({ needsSetup, onLoggedIn }: LoginProps) {
             </button>
             <p className="login-hint mt-2.5 text-center">
               No account needed — explore the dashboard with sample data.
+            </p>
+            <p className="login-hint mt-2 text-center">
+              Cannot log in? <SupportButton />
             </p>
           </>
         )}

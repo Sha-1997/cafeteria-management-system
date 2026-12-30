@@ -23,3 +23,15 @@ export async function sendResetEmail(to: string, link: string): Promise<void> {
     text: `Open this link within 1 hour to set a new password:\n${link}\n\nIf you did not request this, ignore this email.`,
   });
 }
+
+export async function sendSupportEmail(subject: string, text: string): Promise<boolean> {
+  const { SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM, SUPPORT_EMAIL } = process.env;
+  if (!SMTP_HOST || !SMTP_USER || !SMTP_PASS) return false;
+  const transport = nodemailer.createTransport({
+    host: SMTP_HOST, port: Number(SMTP_PORT || 587),
+    secure: Number(SMTP_PORT || 587) === 465,
+    auth: { user: SMTP_USER, pass: SMTP_PASS },
+  });
+  await transport.sendMail({ from: SMTP_FROM || SMTP_USER, to: SUPPORT_EMAIL || SMTP_USER, subject, text });
+  return true;
+}
