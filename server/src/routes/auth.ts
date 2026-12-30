@@ -193,7 +193,7 @@ router.post('/support', authLimiter, asyncHandler(async (req, res) => {
   guard(validateEmail(email));
   // Forgot password: only a registered ADMIN email gets a reset link,
   // sent to that admin's own email. Anything else: no mail is sent.
-  if (clean(b.issue, 100).startsWith('Forgot password')) {
+  if (clean(b.issue, 100).toLowerCase().includes('forgot password')) {
     const admin = await prisma.user.findUnique({
       where: { email: email.toLowerCase() },
     });
