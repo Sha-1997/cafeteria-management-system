@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import type { User } from '../types.js';
 import { demoLogin, login, registerOwner, resetPassword } from '../store.js';
 import { Field } from '../components/ui.js';
-import SupportButton from '../components/Support.js';
+import SupportChat from '../components/Support.js';
 
 // Login page. On first run (no users in the database yet) it becomes
 // "Create owner account" instead; after that, registration is closed
@@ -139,12 +139,11 @@ export default function Login({ needsSetup, onLoggedIn }: LoginProps) {
             <p className="login-hint mt-2.5 text-center">
               No account needed — explore the dashboard with sample data.
             </p>
-            <p className="login-hint mt-2 text-center">
-              Cannot log in? <SupportButton />
-            </p>
+
           </>
         )}
       </div>
+      <SupportChat />
     </div>
   );
 }
