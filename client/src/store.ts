@@ -166,8 +166,9 @@ export async function resetPassword(token: string, newPassword: string): Promise
 }
 
 export interface SupportFields { name: string; email: string; cafeteria: string; location: string; issue: string }
-export async function contactSupport(fields: SupportFields): Promise<void> {
-  await api('/auth/support', { method: 'POST', body: fields });
+export interface SupportResult { ok: boolean; code?: string; message?: string }
+export async function contactSupport(fields: SupportFields): Promise<SupportResult> {
+  return api<SupportResult>('/auth/support', { method: 'POST', body: fields });
 }
 
 export async function logout(): Promise<void> {

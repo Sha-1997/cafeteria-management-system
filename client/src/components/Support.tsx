@@ -29,15 +29,13 @@ export default function SupportChat() {
     setStep('sending');
     say('bot', 'Sending your request to our support team…');
     try {
-      await contactSupport({
+      const result = await contactSupport({
         name: finalData.name, email: finalData.email,
         cafeteria: finalData.cafeteria, location: finalData.location,
         issue: `${finalData.issue}${finalData.details ? ` — ${finalData.details}` : ''}`,
       });
       setStep('done');
-      say('bot', finalData.issue === 'Forgot password'
-        ? 'Thank you. We will verify your details and send a password reset link to your email. You can reset your password from that link.'
-        : 'Thank you for contacting us. Our support team will contact you by email after checking your details.');
+      say('bot', result.message ?? 'Thank you for contacting us. Our support team will contact you by email after checking your details.');
       if (HELPLINE) say('bot', `If it still does not work, call our helpline: ${HELPLINE}`);
     } catch (err) {
       setStep('error');

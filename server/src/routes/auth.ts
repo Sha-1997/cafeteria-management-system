@@ -12,7 +12,7 @@ import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { config } from '../config.js';
 import { prisma } from '../db/prisma.js';
-import { sendSupportEmail } from '../services/mail.js';
+import { sendEmail, sendSupportEmail } from '../services/mail.js';
 import {
   clearAuthCookie, issueAuthCookie, readAuthUser, requireAuth, requireOwner,
 } from '../middleware/auth.js';
@@ -191,6 +191,38 @@ router.post('/support', authLimiter, asyncHandler(async (req, res) => {
     throw new HttpError(400, 'Please fill your name, email and the issue.');
   }
   guard(validateEmail(email));
+  // Forgot password: only a registered ADMIN email gets a reset link,
+  // sent to that admin's own email. Anything else: no mail is sent.
+  if (clean(b.issue, 100).startsWith('Forgot password')) {
+    const admin = await prisma.user.findUnique({
+      where: { email: email.toLowerCase() },
+    });
+    if (!admin || admin.role !== 'owner') {
+      return res.json({
+        ok: false, code: 'not_registered_admin',
+        message: 'This email is not registered as an admin account, so no reset link was sent. Please check the email or contact support.',
+      });
+    }
+    const token = randomBytes(32).toString('hex');
+    await prisma.user.update({
+      where: { id: admin.id },
+      data: {
+        resetTokenHash: createHash('sha256').update(token).digest('hex'),
+        resetExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
+      },
+    });
+    const link = `${config.clientOrigin}/?reset=${token}`;
+    const sent = await sendEmail(
+      admin.email,
+      'Reset your Cafeteria Management admin password',
+      `Hello ${admin.name},\n\nOpen this link within 1 hour to set a new password:\n${link}\n\nIf you did not request this, ignore this email.`,
+    ).catch(() => false);
+    if (!sent) throw new HttpError(503, 'Could not send the reset email. Please try again later.');
+    return res.json({
+      ok: true, code: 'reset_sent',
+      message: 'Verified. A password reset link has been sent to your admin email. Open it within 1 hour to set a new password.',
+    });
+  }
   const sent = await sendSupportEmail(
     `Cafeteria support request: ${cafeteria || name}`,
     `Name: ${name}\nEmail: ${email}\nCafeteria: ${cafeteria}\nLocation: ${location}\n\nIssue:\n${issue}`,
