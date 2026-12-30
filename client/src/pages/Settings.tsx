@@ -3,7 +3,7 @@ import type {
   Currency, PageProps, PaymentStatus, Role, User,
 } from '../types.js';
 import {
-  clearAllData, createUser, fetchPaymentStatus, listUsers, loadSampleData, updateSettings,
+  clearAllData, createUser, deleteUser, fetchPaymentStatus, listUsers, loadSampleData, updateSettings, updateUser,
 } from '../store.js';
 import { CURRENCIES, validateCafeteriaName } from '../utils.js';
 import { ConfirmDialog, Field, PageHead, useSaving } from '../components/ui.js';
@@ -18,6 +18,7 @@ export default function Settings({ state, showToast, user }: PageProps) {
 
   const [users, setUsers] = useState<User[]>([]);
   const [paymentStatus, setPaymentStatus] = useState<PaymentStatus | null>(null);
+  const [editingId, setEditingId] = useState<number | null>(null);
   const [userForm, setUserForm] = useState<{
     name: string; email: string; password: string; role: Role;
   }>({ name: '', email: '', password: '', role: 'cashier' });
@@ -63,11 +64,37 @@ export default function Settings({ state, showToast, user }: PageProps) {
 
   function handleAddUser(e: FormEvent) {
     e.preventDefault();
+    if (editingId !== null) {
+      run(async () => {
+        const updated = await updateUser(editingId, {
+          name: userForm.name, email: userForm.email, role: userForm.role,
+          ...(userForm.password ? { password: userForm.password } : {}),
+        });
+        setUsers((current) => current.map((u) => (u.id === updated.id ? updated : u)));
+        setEditingId(null);
+        setUserForm({ name: '', email: '', password: '', role: 'cashier' });
+      }, 'User updated.');
+      return;
+    }
     run(async () => {
       const created = await createUser(userForm);
       setUsers((current) => [...current, created]);
       setUserForm({ name: '', email: '', password: '', role: 'cashier' });
     }, 'User account created.');
+  }
+
+  function startEditUser(u: User) {
+    setEditingId(u.id);
+    setUserForm({ name: u.name, email: u.email, password: '', role: u.role });
+  }
+
+  function handleDeleteUser(u: User) {
+    if (!window.confirm(`Delete user ${u.name} (${u.email})?`)) return;
+    run(async () => {
+      await deleteUser(u.id);
+      setUsers((current) => current.filter((x) => x.id !== u.id));
+      if (editingId === u.id) setEditingId(null);
+    }, 'User deleted.');
   }
 
   return (
@@ -139,11 +166,15 @@ export default function Settings({ state, showToast, user }: PageProps) {
                   <p className="list-sub">{u.email}</p>
                 </div>
                 <span className="method-badge">{u.role === 'owner' ? 'Owner' : 'Cashier'}</span>
+                <button type="button" className="btn btn-ghost btn-small" onClick={() => startEditUser(u)}>Edit</button>
+                {u.id !== user?.id && (
+                  <button type="button" className="btn btn-ghost-danger btn-small" onClick={() => handleDeleteUser(u)}>Delete</button>
+                )}
               </li>
             ))}
           </ul>
 
-          <h3 className="settings-subhead">Add a user</h3>
+          <h3 className="settings-subhead">{editingId !== null ? 'Edit user' : 'Add a user'}</h3>
           <form onSubmit={handleAddUser} noValidate>
             <Field label="Name">
               <input type="text" maxLength={60} value={userForm.name} required
@@ -153,9 +184,9 @@ export default function Settings({ state, showToast, user }: PageProps) {
               <input type="email" maxLength={190} value={userForm.email} required
                 onChange={(e) => setUserForm({ ...userForm, email: e.target.value })} />
             </Field>
-            <Field label="Password (at least 8 characters)">
+            <Field label={editingId !== null ? 'New password (leave blank to keep current)' : 'Password (at least 8 characters)'}>
               <input type="password" autoComplete="new-password" maxLength={100}
-                value={userForm.password} required
+                value={userForm.password} required={editingId === null}
                 onChange={(e) => setUserForm({ ...userForm, password: e.target.value })} />
             </Field>
             <Field label="Role">
@@ -169,8 +200,14 @@ export default function Settings({ state, showToast, user }: PageProps) {
             </Field>
             <div className="form-actions form-actions-left">
               <button type="submit" className="btn btn-primary" disabled={saving}>
-                {saving ? 'Saving…' : 'Create User'}
+                {saving ? 'Saving…' : editingId !== null ? 'Save Changes' : 'Create User'}
               </button>
+              {editingId !== null && (
+                <button type="button" className="btn btn-ghost" onClick={() => {
+                  setEditingId(null);
+                  setUserForm({ name: '', email: '', password: '', role: 'cashier' });
+                }}>Cancel</button>
+              )}
             </div>
           </form>
         </section>

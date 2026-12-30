@@ -146,6 +146,17 @@ export async function demoLogin(): Promise<User> {
   return user;
 }
 
+export async function updateUser(
+  id: number, fields: { name: string; email: string; password?: string; role: Role },
+): Promise<User> {
+  const { user } = await api<{ user: User }>(`/auth/users/${id}`, { method: 'PUT', body: fields });
+  return user;
+}
+
+export async function deleteUser(id: number): Promise<void> {
+  await api(`/auth/users/${id}`, { method: 'DELETE' });
+}
+
 export async function logout(): Promise<void> {
   await api('/auth/logout', { method: 'POST' }).catch(() => undefined);
   setState(emptyState());

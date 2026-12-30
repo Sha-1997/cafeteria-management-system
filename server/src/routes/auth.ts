@@ -187,4 +187,53 @@ router.post('/users', requireAuth, requireOwner, asyncHandler(async (req, res) =
   }
 }));
 
+router.put('/users/:id', requireAuth, requireOwner, asyncHandler(async (req, res) => {
+  const id = BigInt(req.params.id);
+  const { name, email, password, role } = (req.body ?? {}) as AuthBody;
+  guard(validateName(name, 'Name'));
+  guard(validateEmail(email));
+  if (password) guard(validatePassword(password));
+  if (typeof role !== 'string' || !ROLES.includes(role)) {
+    throw new HttpError(400, 'Please select a valid role.');
+  }
+  const existing = await prisma.user.findUnique({ where: { id } });
+  if (!existing) throw new HttpError(404, 'User not found.');
+  if (existing.role === 'owner' && role !== 'owner') {
+    const owners = await prisma.user.count({ where: { role: 'owner' } });
+    if (owners <= 1) throw new HttpError(400, 'The last owner cannot be changed to cashier.');
+  }
+  try {
+    const updated = await prisma.user.update({
+      where: { id },
+      data: {
+        name: cleanName(name),
+        email: String(email).trim().toLowerCase(),
+        role: role as Role,
+        ...(password ? { passwordHash: await bcrypt.hash(String(password), 12) } : {}),
+      },
+    });
+    res.json({ user: publicUser(updated) });
+  } catch (err) {
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+      throw new HttpError(409, 'A user with this email already exists.');
+    }
+    throw err;
+  }
+}));
+
+router.delete('/users/:id', requireAuth, requireOwner, asyncHandler(async (req, res) => {
+  const id = BigInt(req.params.id);
+  if (req.user && BigInt(req.user.id) === id) {
+    throw new HttpError(400, 'You cannot delete your own account.');
+  }
+  const existing = await prisma.user.findUnique({ where: { id } });
+  if (!existing) throw new HttpError(404, 'User not found.');
+  if (existing.role === 'owner') {
+    const owners = await prisma.user.count({ where: { role: 'owner' } });
+    if (owners <= 1) throw new HttpError(400, 'The last owner cannot be deleted.');
+  }
+  await prisma.user.delete({ where: { id } });
+  res.json({ ok: true });
+}));
+
 export default router;
