@@ -50,6 +50,8 @@ model User {
   email        String   @unique(map: "uq_users_email") @db.VarChar(190)
   passwordHash String   @map("password_hash") @db.VarChar(100)
   role         Role     @default(cashier)
+  resetTokenHash String? @map("reset_token_hash") @db.VarChar(64)
+  resetExpiresAt DateTime? @map("reset_expires_at") @db.Timestamp(0)
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamp(0)
   updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamp(0)
 

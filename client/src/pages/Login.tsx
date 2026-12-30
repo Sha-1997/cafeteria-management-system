@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import type { User } from '../types.js';
-import { demoLogin, login, registerOwner } from '../store.js';
+import { demoLogin, forgotPassword, login, registerOwner, resetPassword } from '../store.js';
 import { Field } from '../components/ui.js';
 
 // Login page. On first run (no users in the database yet) it becomes
@@ -17,6 +17,9 @@ export default function Login({ needsSetup, onLoggedIn }: LoginProps) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [mode, setMode] = useState<'login' | 'forgot' | 'reset'>(() =>
+    new URLSearchParams(window.location.search).has('reset') ? 'reset' : 'login');
+  const [notice, setNotice] = useState<string | null>(null);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -24,6 +27,18 @@ export default function Login({ needsSetup, onLoggedIn }: LoginProps) {
     setError(null);
     setBusy(true);
     try {
+      if (mode === 'forgot') {
+        setNotice(await forgotPassword(email));
+        return;
+      }
+      if (mode === 'reset') {
+        const token = new URLSearchParams(window.location.search).get('reset') ?? '';
+        await resetPassword(token, password);
+        window.history.replaceState(null, '', window.location.pathname);
+        setMode('login');
+        setNotice('Password changed. Log in with your new password.');
+        return;
+      }
       const user = needsSetup
         ? await registerOwner({ name, email, password })
         : await login(email, password);
@@ -56,7 +71,11 @@ export default function Login({ needsSetup, onLoggedIn }: LoginProps) {
         <p className="login-subtitle">
           {needsSetup
             ? 'Welcome! Create the owner account to get started.'
-            : 'Log in to continue.'}
+            : mode === 'forgot'
+              ? 'Enter your email and we will send a reset link.'
+              : mode === 'reset'
+                ? 'Set a new password.'
+                : 'Log in to continue.'}
         </p>
 
         <form onSubmit={handleSubmit} noValidate>
@@ -72,6 +91,7 @@ export default function Login({ needsSetup, onLoggedIn }: LoginProps) {
               />
             </Field>
           )}
+          {mode !== 'reset' && (
           <Field label="Email">
             <input
               type="email"
@@ -82,7 +102,9 @@ export default function Login({ needsSetup, onLoggedIn }: LoginProps) {
               required
             />
           </Field>
-          <Field label="Password">
+          )}
+          {mode !== 'forgot' && (
+          <Field label={mode === 'reset' ? 'New password (at least 8 characters)' : 'Password'}>
             <input
               type="password"
               autoComplete={needsSetup ? 'new-password' : 'current-password'}
@@ -92,6 +114,8 @@ export default function Login({ needsSetup, onLoggedIn }: LoginProps) {
               required
             />
           </Field>
+          )}
+          {notice && <p className="login-hint" role="status">{notice}</p>}
           {needsSetup && (
             <p className="login-hint">At least 8 characters. This account will be the owner.</p>
           )}
@@ -101,10 +125,30 @@ export default function Login({ needsSetup, onLoggedIn }: LoginProps) {
               ? 'Please wait…'
               : needsSetup
                 ? 'Create Owner Account'
-                : 'Log In'}
+                : mode === 'forgot'
+                  ? 'Send Reset Link'
+                  : mode === 'reset'
+                    ? 'Set New Password'
+                    : 'Log In'}
           </button>
         </form>
-        {!needsSetup && (
+        {!needsSetup && mode === 'login' && (
+          <p className="login-hint mt-3 text-center">
+            <button type="button" className="btn btn-ghost btn-small"
+              onClick={() => { setMode('forgot'); setError(null); setNotice(null); }}>
+              Forgot password?
+            </button>
+          </p>
+        )}
+        {!needsSetup && mode !== 'login' && (
+          <p className="login-hint mt-3 text-center">
+            <button type="button" className="btn btn-ghost btn-small"
+              onClick={() => { setMode('login'); setError(null); }}>
+              Back to log in
+            </button>
+          </p>
+        )}
+        {!needsSetup && mode === 'login' && (
           <>
             <button type="button" className="btn btn-amber login-btn mt-3" disabled={busy} onClick={handleDemo}>
               View Live Demo

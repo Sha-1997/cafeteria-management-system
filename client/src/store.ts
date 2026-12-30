@@ -157,6 +157,21 @@ export async function deleteUser(id: number): Promise<void> {
   await api(`/auth/users/${id}`, { method: 'DELETE' });
 }
 
+export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
+  await api('/auth/change-password', { method: 'POST', body: { currentPassword, newPassword } });
+}
+
+export async function forgotPassword(email: string): Promise<string> {
+  const { message } = await api<{ message: string }>('/auth/forgot-password', {
+    method: 'POST', body: { email },
+  });
+  return message;
+}
+
+export async function resetPassword(token: string, newPassword: string): Promise<void> {
+  await api('/auth/reset-password', { method: 'POST', body: { token, newPassword } });
+}
+
 export async function logout(): Promise<void> {
   await api('/auth/logout', { method: 'POST' }).catch(() => undefined);
   setState(emptyState());

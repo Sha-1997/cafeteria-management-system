@@ -3,7 +3,7 @@ import type {
   Currency, PageProps, PaymentStatus, Role, User,
 } from '../types.js';
 import {
-  clearAllData, createUser, deleteUser, fetchPaymentStatus, listUsers, loadSampleData, updateSettings, updateUser,
+  changePassword, clearAllData, createUser, deleteUser, fetchPaymentStatus, listUsers, loadSampleData, updateSettings, updateUser,
 } from '../store.js';
 import { CURRENCIES, validateCafeteriaName } from '../utils.js';
 import { ConfirmDialog, Field, PageHead, useSaving } from '../components/ui.js';
@@ -19,6 +19,7 @@ export default function Settings({ state, showToast, user }: PageProps) {
   const [users, setUsers] = useState<User[]>([]);
   const [paymentStatus, setPaymentStatus] = useState<PaymentStatus | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
+  const [pwForm, setPwForm] = useState({ current: '', next: '', confirm: '' });
   const [userForm, setUserForm] = useState<{
     name: string; email: string; password: string; role: Role;
   }>({ name: '', email: '', password: '', role: 'cashier' });
@@ -81,6 +82,18 @@ export default function Settings({ state, showToast, user }: PageProps) {
       setUsers((current) => [...current, created]);
       setUserForm({ name: '', email: '', password: '', role: 'cashier' });
     }, 'User account created.');
+  }
+
+  function handleChangePassword(e: FormEvent) {
+    e.preventDefault();
+    if (pwForm.next !== pwForm.confirm) {
+      showToast('New passwords do not match.', 'error');
+      return;
+    }
+    run(async () => {
+      await changePassword(pwForm.current, pwForm.next);
+      setPwForm({ current: '', next: '', confirm: '' });
+    }, 'Password changed.');
   }
 
   function startEditUser(u: User) {
@@ -212,6 +225,32 @@ export default function Settings({ state, showToast, user }: PageProps) {
           </form>
         </section>
       )}
+
+      <section className="card settings-card">
+        <h2>Change Password</h2>
+        <form onSubmit={handleChangePassword} noValidate>
+          <Field label="Current password">
+            <input type="password" autoComplete="current-password" maxLength={100}
+              value={pwForm.current} required
+              onChange={(e) => setPwForm({ ...pwForm, current: e.target.value })} />
+          </Field>
+          <Field label="New password (at least 8 characters)">
+            <input type="password" autoComplete="new-password" maxLength={100}
+              value={pwForm.next} required
+              onChange={(e) => setPwForm({ ...pwForm, next: e.target.value })} />
+          </Field>
+          <Field label="Confirm new password">
+            <input type="password" autoComplete="new-password" maxLength={100}
+              value={pwForm.confirm} required
+              onChange={(e) => setPwForm({ ...pwForm, confirm: e.target.value })} />
+          </Field>
+          <div className="form-actions form-actions-left">
+            <button type="submit" className="btn btn-primary" disabled={saving}>
+              {saving ? 'Saving…' : 'Change Password'}
+            </button>
+          </div>
+        </form>
+      </section>
 
       <section className="card settings-card">
         <h2>Data</h2>

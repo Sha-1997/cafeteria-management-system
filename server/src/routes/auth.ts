@@ -5,11 +5,14 @@
 // the owner creates any further accounts (owner/cashier) from Settings.
 // Passwords are stored only as bcrypt hashes, never in plain text.
 
+import { createHash, randomBytes } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
+import { config } from '../config.js';
 import { prisma } from '../db/prisma.js';
+import { sendResetEmail } from '../services/mail.js';
 import {
   clearAuthCookie, issueAuthCookie, readAuthUser, requireAuth, requireOwner,
 } from '../middleware/auth.js';
@@ -131,6 +134,73 @@ router.post('/demo', authLimiter, asyncHandler(async (_req, res) => {
   const user = publicUser(row);
   issueAuthCookie(res, user);
   res.json({ user });
+}));
+
+// Change own password (logged in): current password required.
+router.post('/change-password', requireAuth, asyncHandler(async (req, res) => {
+  const { currentPassword, newPassword } = (req.body ?? {}) as {
+    currentPassword?: unknown; newPassword?: unknown;
+  };
+  guard(validatePassword(newPassword));
+  const row = await prisma.user.findUnique({ where: { id: BigInt(req.user!.id) } });
+  if (!row || !(await bcrypt.compare(String(currentPassword ?? ''), row.passwordHash))) {
+    throw new HttpError(401, 'Current password is incorrect.');
+  }
+  await prisma.user.update({
+    where: { id: row.id },
+    data: { passwordHash: await bcrypt.hash(String(newPassword), 12) },
+  });
+  res.json({ ok: true });
+}));
+
+// Forgot password: always the same generic answer (no account discovery),
+// rate-limited by authLimiter, token hashed at rest, expires in 1 hour.
+router.post('/forgot-password', authLimiter, asyncHandler(async (req, res) => {
+  const { email } = (req.body ?? {}) as AuthBody;
+  if (typeof email === 'string') {
+    const row = await prisma.user.findUnique({
+      where: { email: email.trim().toLowerCase() },
+    });
+    if (row) {
+      const token = randomBytes(32).toString('hex');
+      await prisma.user.update({
+        where: { id: row.id },
+        data: {
+          resetTokenHash: createHash('sha256').update(token).digest('hex'),
+          resetExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
+        },
+      });
+      const link = `${config.clientOrigin}/?reset=${token}`;
+      sendResetEmail(row.email, link).catch((err) =>
+        console.error('Reset email failed:', err instanceof Error ? err.message : err));
+    }
+  }
+  res.json({ ok: true, message: 'If that email has an account, a reset link has been sent.' });
+}));
+
+router.post('/reset-password', authLimiter, asyncHandler(async (req, res) => {
+  const { token, newPassword } = (req.body ?? {}) as {
+    token?: unknown; newPassword?: unknown;
+  };
+  guard(validatePassword(newPassword));
+  if (typeof token !== 'string' || !token) {
+    throw new HttpError(400, 'This reset link is invalid or has expired.');
+  }
+  const row = await prisma.user.findFirst({
+    where: { resetTokenHash: createHash('sha256').update(token).digest('hex') },
+  });
+  if (!row || !row.resetExpiresAt || row.resetExpiresAt < new Date()) {
+    throw new HttpError(400, 'This reset link is invalid or has expired.');
+  }
+  await prisma.user.update({
+    where: { id: row.id },
+    data: {
+      passwordHash: await bcrypt.hash(String(newPassword), 12),
+      resetTokenHash: null,
+      resetExpiresAt: null,
+    },
+  });
+  res.json({ ok: true });
 }));
 
 router.post('/logout', (_req, res) => {
