@@ -25,6 +25,11 @@ services:
       DATABASE_URL: "mysql://root:cafeteria_root@db:3306/cafeteria_management"
       JWT_SECRET: "44d3237144238cdb3ce31e3766bcd049ce5ee8f297ebbf15d914a7756db94122"  # local Docker only; set a real secret in production
       CLIENT_ORIGIN: "http://localhost:5173"
+      # Optional: set these in a root .env file next to this compose file
+      STRIPE_SECRET_KEY: "${STRIPE_SECRET_KEY:-}"
+      STRIPE_WEBHOOK_SECRET: "${STRIPE_WEBHOOK_SECRET:-}"
+      RESEND_API_KEY: "${RESEND_API_KEY:-}"
+      SUPPORT_EMAIL: "${SUPPORT_EMAIL:-}"
     ports:
       - "5000:5000"
     depends_on:
