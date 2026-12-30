@@ -6,7 +6,7 @@ daily / weekly / monthly / yearly reports — with proper, reconciling
 accounting, login with owner/cashier roles, and a MySQL database so
 the same data is available on every device.
 
-- **Client** — React + TypeScript (Vite), in `client/`
+- **Client** — React + TypeScript + Tailwind CSS (Vite), in `client/`
 - **Server** — Node.js + Express + TypeScript + Prisma ORM + MySQL,
   in `server/`
 
@@ -156,7 +156,7 @@ secrets only in `.env`. Details in `server/README.md`.
 
 ```
 cafeteria-management-system/
-├── client/    React + TypeScript frontend (see client/README.md)
+├── client/    React + TypeScript + Tailwind CSS frontend (see client/README.md)
 └── server/    Express + TypeScript + Prisma + MySQL API (see server/README.md)
 ```
 

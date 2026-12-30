@@ -106,10 +106,10 @@ export default function Login({ needsSetup, onLoggedIn }: LoginProps) {
         </form>
         {!needsSetup && (
           <>
-            <button type="button" className="btn btn-amber login-btn" style={{ marginTop: 12 }} disabled={busy} onClick={handleDemo}>
+            <button type="button" className="btn btn-amber login-btn mt-3" disabled={busy} onClick={handleDemo}>
               View Live Demo
             </button>
-            <p className="login-hint" style={{ marginTop: 10, textAlign: 'center' }}>
+            <p className="login-hint mt-2.5 text-center">
               No account needed — explore the dashboard with sample data.
             </p>
           </>

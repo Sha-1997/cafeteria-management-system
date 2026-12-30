@@ -1,3 +1,19 @@
+/* Tailwind CSS v4 (theme + utilities). Preflight is intentionally not
+   imported so the existing component design stays pixel-identical;
+   component classes below live in Tailwind's components layer and use
+   @apply where a utility expresses the rule directly. */
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+@theme {
+  --color-brand: #0e7c6b;
+  --color-brand-dark: #0a5f52;
+  --color-sidebar: #0d2b26;
+  --color-amber-soft: #fef3c7;
+  --font-sans: "Segoe UI", system-ui, -apple-system, Roboto, Helvetica, Arial, sans-serif;
+}
+
+@layer components {
 :root {
   --bg: #f4f6f5;
   --surface: #ffffff;
@@ -543,3 +559,5 @@ ul { margin: 0; padding: 0; list-style: none; }
 .link-status-paid { color: var(--success, #15803d); }
 .link-status-pending { color: var(--warning, #b45309); }
 .link-status-expired, .link-status-failed { opacity: 0.65; }
+
+}
