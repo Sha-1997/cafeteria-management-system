@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import type { User } from '../types.js';
-import { login, registerOwner } from '../store.js';
+import { demoLogin, login, registerOwner } from '../store.js';
 import { Field } from '../components/ui.js';
 
 // Login page. On first run (no users in the database yet) it becomes
@@ -28,6 +28,19 @@ export default function Login({ needsSetup, onLoggedIn }: LoginProps) {
         ? await registerOwner({ name, email, password })
         : await login(email, password);
       onLoggedIn(user);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Something went wrong.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDemo() {
+    if (busy) return;
+    setError(null);
+    setBusy(true);
+    try {
+      onLoggedIn(await demoLogin());
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong.');
     } finally {
@@ -91,6 +104,16 @@ export default function Login({ needsSetup, onLoggedIn }: LoginProps) {
                 : 'Log In'}
           </button>
         </form>
+        {!needsSetup && (
+          <>
+            <button type="button" className="btn btn-amber login-btn" style={{ marginTop: 12 }} disabled={busy} onClick={handleDemo}>
+              View Live Demo
+            </button>
+            <p className="login-hint" style={{ marginTop: 10, textAlign: 'center' }}>
+              No account needed — explore the dashboard with sample data.
+            </p>
+          </>
+        )}
       </div>
     </div>
   );

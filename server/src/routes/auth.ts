@@ -117,6 +117,22 @@ router.post('/login', authLimiter, asyncHandler(async (req, res) => {
   res.json({ user });
 }));
 
+// One-click demo for portfolio visitors: a cashier account (can view and
+// add, cannot delete or change settings) created on first use.
+router.post('/demo', authLimiter, asyncHandler(async (_req, res) => {
+  const email = 'demo@cafeteria.app';
+  let row = await prisma.user.findUnique({ where: { email } });
+  if (!row) {
+    const passwordHash = await bcrypt.hash(`demo-${Date.now()}-${Math.random()}`, 12);
+    row = await prisma.user.create({
+      data: { name: 'Demo User', email, passwordHash, role: 'cashier' },
+    });
+  }
+  const user = publicUser(row);
+  issueAuthCookie(res, user);
+  res.json({ user });
+}));
+
 router.post('/logout', (_req, res) => {
   clearAuthCookie(res);
   res.json({ ok: true });

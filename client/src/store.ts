@@ -140,6 +140,12 @@ export async function registerOwner(
   return user;
 }
 
+export async function demoLogin(): Promise<User> {
+  const { user } = await api<{ user: User }>('/auth/demo', { method: 'POST' });
+  await loadState();
+  return user;
+}
+
 export async function logout(): Promise<void> {
   await api('/auth/logout', { method: 'POST' }).catch(() => undefined);
   setState(emptyState());
