@@ -29,6 +29,8 @@ import { HttpError, asyncHandler } from './utils/httpError.js';
 const app = express();
 
 app.disable('x-powered-by');
+// Behind Render/Vercel proxies: needed for correct client IPs in rate limiting.
+app.set('trust proxy', 1);
 app.use(helmet());
 app.use(cors({ origin: config.clientOrigin, credentials: true }));
 // Payment webhooks first, with the RAW body: gateway signatures are
