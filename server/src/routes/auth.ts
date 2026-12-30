@@ -99,7 +99,7 @@ router.post('/register', authLimiter, asyncHandler(async (req, res) => {
 }));
 
 router.post('/login', authLimiter, asyncHandler(async (req, res) => {
-  const { email, password, role } = (req.body ?? {}) as AuthBody;
+  const { email, password } = (req.body ?? {}) as AuthBody;
   guard(validateEmail(email));
   if (!password) throw new HttpError(400, 'Please enter your password.');
 
@@ -113,11 +113,6 @@ router.post('/login', authLimiter, asyncHandler(async (req, res) => {
   const matches = await bcrypt.compare(String(password), hash).catch(() => false);
   if (!row || !matches) {
     throw new HttpError(401, 'Incorrect email or password.');
-  }
-  if ((role === 'owner' || role === 'cashier') && row.role !== role) {
-    throw new HttpError(401, role === 'owner'
-      ? 'This account is not an admin account. Use the Cashier tab.'
-      : 'This account is not a cashier account. Use the Admin tab.');
   }
 
   const user = publicUser(row);

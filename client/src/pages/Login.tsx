@@ -3,7 +3,6 @@ import type { User } from '../types.js';
 import { demoLogin, login, registerOwner, resetPassword } from '../store.js';
 import { Field } from '../components/ui.js';
 import SupportButton from '../components/Support.js';
-import type { Role } from '../types.js';
 
 // Login page. On first run (no users in the database yet) it becomes
 // "Create owner account" instead; after that, registration is closed
@@ -19,7 +18,6 @@ export default function Login({ needsSetup, onLoggedIn }: LoginProps) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [tab, setTab] = useState<Role>('owner');
   const [mode, setMode] = useState<'login' | 'reset'>(() =>
     new URLSearchParams(window.location.search).has('reset') ? 'reset' : 'login');
   const [notice, setNotice] = useState<string | null>(null);
@@ -40,7 +38,7 @@ export default function Login({ needsSetup, onLoggedIn }: LoginProps) {
       }
       const user = needsSetup
         ? await registerOwner({ name, email, password })
-        : await login(email, password, tab);
+        : await login(email, password);
       onLoggedIn(user);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong.');
@@ -75,16 +73,6 @@ export default function Login({ needsSetup, onLoggedIn }: LoginProps) {
                 : 'Log in to continue.'}
         </p>
 
-        {!needsSetup && mode === 'login' && (
-          <div className="flex gap-2 mb-4" role="tablist" aria-label="Login type">
-            <button type="button" role="tab" aria-selected={tab === 'owner'}
-              className={`btn flex-1 justify-center ${tab === 'owner' ? 'btn-primary' : 'btn-ghost'}`}
-              onClick={() => setTab('owner')}>Admin</button>
-            <button type="button" role="tab" aria-selected={tab === 'cashier'}
-              className={`btn flex-1 justify-center ${tab === 'cashier' ? 'btn-primary' : 'btn-ghost'}`}
-              onClick={() => setTab('cashier')}>Cashier</button>
-          </div>
-        )}
         <form onSubmit={handleSubmit} noValidate>
           {needsSetup && (
             <Field label="Your name">
